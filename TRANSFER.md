@@ -1,11 +1,11 @@
 # Transfer to nwPlus
 
-Current repository: `jasperjjhe/status`. Intended repository: `nwplus/status`.
+Current repository: `nwplus/status`, public. The organization created a new empty repository (initially named `nwStatus`), so the bootstrap is being copied into it rather than transferred from the personal repository. The personal `jasperjjhe/status` bootstrap remains inactive.
 
-- [ ] An nwPlus organization owner authorizes the transfer; the target name must be available.
-- [ ] Record the current head and export repository settings. Preserve incident issues, history, secrets and Pages configuration; verify their state after transfer rather than assuming all settings carry over.
-- [ ] Transfer ownership through GitHub, retaining the repository name `status`.
-- [ ] Change `.upptimerc.yml` owner and user-agent from `jasperjjhe` to `nwplus`.
+- [x] Use the club-owned public repository `nwplus/status` (authorized 2026-12-02).
+- [x] Destination verified empty before publication; no incident issues, history, secrets or Pages configuration needed migration.
+- [x] No ownership transfer needed: the club created the destination repository.
+- [x] Change `.upptimerc.yml` owner and user-agent from `jasperjjhe` to `nwplus`.
 - [ ] Update local remotes and documentation links to `https://github.com/nwplus/status`.
 - [ ] Grant the club's maintainer team appropriate repository access. Team slug: pending owner confirmation.
 - [ ] Verify Actions policy, workflow token permissions, protected branches and Pages eligibility under the organization.
@@ -15,4 +15,4 @@ Current repository: `jasperjjhe/status`. Intended repository: `nwplus/status`.
 - [ ] Verify domain ownership, HTTPS, certificate provisioning and incident history at the custom domain. GitHub Pages URLs do not receive repository-transfer redirects.
 - [ ] Recheck monitor results and incident creation. Keep duplicate Slack alerts disabled while Grafana owns notifications.
 
-If the custom domain is activated before transfer, use the current owner's Pages target `jasperjjhe.github.io`, then coordinate the DNS change during transfer. Never leave a dangling custom-domain record. No DNS change is performed by this checklist.
+Use `nwplus.github.io` as the Pages DNS target once the site is ready. Never leave a dangling custom-domain record. No DNS change is performed by this checklist.

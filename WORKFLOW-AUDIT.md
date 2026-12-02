@@ -26,6 +26,14 @@ dependencies. This is provenance evidence, not a complete transitive audit.
 
 ## Activation checklist
 
+Runtime review on 2026-12-02 found that the pinned Upptime action's site command
+uses two unlocked npm installs, and its graphs command uses unpinned npx
+packages. The upstream lockfile advisory query also reported high and critical
+findings; reachability in the bundled action has not been established. Do not
+run these commands until a locked build and dependency review are complete.
+All imported workflow secret contexts are now empty objects; the status
+repository must not pass inherited notification credentials to Upptime.
+
 - [ ] Run `node scripts/check-workflows.mjs` and review its output.
 - [ ] Recheck each pinned commit, action source, runtime, dependencies,
       lifecycle scripts, and GitHub advisory state.

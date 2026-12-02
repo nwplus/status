@@ -1,6 +1,6 @@
 # nwPlus status
 
-Public availability history for nwPlus services, powered by [Upptime](https://github.com/upptime/upptime). This repository is temporarily owned by `jasperjjhe`; the intended home is `nwplus/status`.
+Public availability history for nwPlus services, powered by [Upptime](https://github.com/upptime/upptime). The club-owned repository is [nwplus/status](https://github.com/nwplus/status).
 
 ## Current state
 
@@ -25,6 +25,6 @@ changing DNS. No activation is implied by repository creation.
 
 Upstream snapshot: `upptime/upptime@c1e8c45b3559ad332a16ecf1789e67bd811e9d3e` (2026-11-23). Imported workflows are inactive and have not passed an execution audit.
 
-## Transfer to nwPlus
+## Organization setup
 
-See [TRANSFER.md](TRANSFER.md). Configuration uses the real current owner; future organization settings stay in that checklist until the transfer succeeds.
+See [TRANSFER.md](TRANSFER.md) for organization access and activation tasks. The initial personal bootstrap was copied into the club's new repository; no GitHub ownership transfer is required.
