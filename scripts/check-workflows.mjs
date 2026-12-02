@@ -40,7 +40,7 @@ for (const file of files) {
     }
     if (!/^\s+workflow_dispatch:/m.test(source)) invalidPermissions.push(`${file}: workflow_dispatch`);
   }
-  if (/^permissions:\s*write-all/m.test(source) || /^  (?:packages|id-token|deployments|security-events):\s*write/m.test(source)) {
+  if (/^\s*permissions:\s*write-all/m.test(source) || /^\s+(?:packages|id-token|deployments|security-events):\s*write/m.test(source)) {
     invalidPermissions.push(file);
   }
 }
