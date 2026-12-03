@@ -57,6 +57,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      pages: write
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
@@ -68,3 +69,8 @@ jobs:
           publish_dir: public
           user_name: "Upptime Bot"
           user_email: "73812536+upptime-bot@users.noreply.github.com"
+      - name: Request Pages build for the published branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh api --method POST "repos/$GH_REPO/pages/builds"

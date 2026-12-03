@@ -66,6 +66,7 @@ for (const file of files) {
     const effective = job.permissions || workflow.permissions;
     if (!effective || typeof effective !== "object") invalidPermissions.push(`${file}/${name}: explicit permissions required`);
     for (const [scope, access] of Object.entries(effective || {})) {
+      if (scope === "pages" && access === "write" && file === "locked-site.yml" && name === "deploy") continue;
       if (access === "write" && !["contents", "issues", "actions"].includes(scope)) invalidPermissions.push(`${file}/${name}: ${scope}:write`);
     }
   }
