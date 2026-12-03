@@ -7,6 +7,23 @@ const root = process.cwd();
 const site = resolve(root, ".build/status-page");
 const head = execFileSync("git", ["-C", site, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 if (head !== siteCommit) throw new Error(`Unexpected Upptime site source: ${head}`);
+const rootConfig = JSON.parse(await readFile(join(root, ".upptimerc.yml"), "utf8"));
+
+function responseTimeFromMessage(message) {
+  const start = message.indexOf(" in ");
+  const end = message.indexOf("ms", start);
+  return start >= 0 && end > start ? Number(message.slice(start + 4, end)) : null;
+}
+
+const responseHistory = Object.fromEntries(rootConfig.sites.map((configuredSite) => {
+  const log = execFileSync("git", ["log", "--format=%s", "--", "history/" + configuredSite.slug + ".yml"], { encoding: "utf8" });
+  const values = log.split(/\r?\n/)
+    .map((message) => responseTimeFromMessage(message))
+    .filter((value) => Number.isFinite(value))
+    .reverse()
+    .slice(-28);
+  return [configuredSite.slug, values];
+}));
 
 async function replaceOnce(path, before, after) {
   const target = join(site, path);
@@ -59,19 +76,21 @@ for (const file of ["LiveStatus.svelte", "Summary.svelte"]) {
   await writeFile(path, source.replaceAll("/master/", "/main/"));
 }
 await copyFile(join(root, "scripts/monitor-data.mjs"), join(site, "src/utils/monitor-data.mjs"));
-await replaceOnce("src/components/LiveStatus.svelte", '  import { createOctokit, handleError } from "../utils/createOctokit";', '  import { cachedResponse, createOctokit, handleError } from "../utils/createOctokit";');
+await replaceOnce("src/components/LiveStatus.svelte", '  import { createOctokit, handleError } from "../utils/createOctokit";', "");
 await replaceOnce("src/components/LiveStatus.svelte", '  let loading = true;', '  let loading = true;\n  let monitorFresh = false;\n  import { loadStatus } from "../utils/monitor-data.mjs";');
+await replaceOnce("src/components/LiveStatus.svelte", `  const octokit = createOctokit();
+  const owner = config.owner;
+  const repo = config.repo;
+`, "");
+await replaceOnce("src/components/LiveStatus.svelte", `  let { apiBaseUrl, userContentBaseUrl } = config["status-website"] || {};
+  if (!apiBaseUrl) apiBaseUrl = "https://api.github.com";
+  if (!userContentBaseUrl) userContentBaseUrl = "https://raw.githubusercontent.com";
+
+  const graphsBaseUrl = \`\${userContentBaseUrl}/\${owner}/\${repo}/main/graphs\`;
+`, "");
 await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  let sites = [];
   let responseHistory = {};
-
-  function responseTimes(commits) {
-    return commits.slice().reverse().map((commit) => {
-      const message = commit.commit.message;
-      const start = message.indexOf(" in ");
-      const end = message.indexOf("ms", start);
-      return start >= 0 && end > start ? Number(message.slice(start + 4, end)) : null;
-    }).filter((value) => Number.isFinite(value)).slice(-28);
-  }
+  let historyLoaded = false;
 
   function sparklinePoints(values = []) {
     if (values.length < 2) return "";
@@ -90,17 +109,19 @@ await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  le
   }
 
   async function loadResponseHistory() {
-    const entries = await Promise.all(config.sites.map(async (site) => {
-      try {
-        const response = await cachedResponse("commits-" + owner + "-" + repo + "-" + site.slug, () =>
-          octokit.repos.listCommits({ owner, repo, path: "history/" + site.slug + ".yml", per_page: 28 })
-        );
-        return [site.slug, responseTimes(response.data)];
-      } catch {
-        return [site.slug, []];
-      }
-    }));
-    responseHistory = Object.fromEntries(entries);
+    if (historyLoaded) return;
+    historyLoaded = true;
+    try {
+      const response = await fetch(config.path + "/response-times.json", { cache: "no-store" });
+      if (!response.ok) throw new Error("Response-time history unavailable");
+      const data = await response.json();
+      responseHistory = Object.fromEntries(config.sites.map((site) => [
+        site.slug,
+        Array.isArray(data[site.slug]) ? data[site.slug].filter((value) => Number.isFinite(value)).slice(-28) : [],
+      ]));
+    } catch {
+      responseHistory = {};
+    }
   }`);
 await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
     try {
@@ -117,12 +138,12 @@ await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
         const result = await loadStatus(config);
         sites = result.sites;
         monitorFresh = result.fresh;
+        if (monitorFresh) loadResponseHistory();
       } catch { monitorFresh = false; }
       loading = false;
       if (form) form.classList.remove("changed");
     }
     refresh();
-    loadResponseHistory();
     const timer = setInterval(refresh, 60000);
     return () => clearInterval(timer);
   });`);
@@ -278,7 +299,7 @@ await replaceOnce("src/components/Nav.svelte", `  .container {
     outline-offset: 2px;
   }`);
 await replaceOnce("src/routes/_layout.svelte", '  <link rel="stylesheet" href={`${config.path}/global.css`} />', '  <link rel="stylesheet" href={`${config.path}/global.css`} />\n  <link rel="stylesheet" href={`${config.path}/theme-toggle.css`} />');
-// Background PNG generation is excluded; Upptime's interactive history charts remain.
+// Background PNG generation is excluded; compact response-time points are exported for the cards.
 const livePath = join(site, "src/components/LiveStatus.svelte");
 const liveSource = await readFile(livePath, "utf8");
 await writeFile(livePath, liveSource.replace(/\n        style="--background:[\s\S]*?\.png`\}\x27\)"/, ""));
@@ -287,6 +308,7 @@ await mkdir(join(root, ".build"), { recursive: true });
 await copyFile(join(root, ".upptimerc.yml"), join(root, ".build/.upptimerc.yml"));
 await cp(join(root, "assets"), join(site, "assets"), { recursive: true });
 await cp(join(root, "assets"), join(site, "static"), { recursive: true });
+await writeFile(join(site, "static/response-times.json"), JSON.stringify(responseHistory));
 for (const file of ["package.json", "package-lock.json", ".npmrc"]) {
   await copyFile(join(root, "locked-build/site", file), join(site, file));
 }

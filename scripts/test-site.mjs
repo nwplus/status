@@ -9,6 +9,7 @@ const require = createRequire(resolve(".build/status-page/package.json"));
 const { chromium } = require("playwright");
 const dir = resolve(".build/status-page/__sapper__/export");
 const config = JSON.parse(await readFile(".upptimerc.yml", "utf8"));
+const responseHistory = JSON.parse(await readFile(join(dir, "response-times.json"), "utf8"));
 const prefix = config["status-website"].baseUrl || "";
 const publicSite = config["status-website"].cname
   ? `https://${config["status-website"].cname}${prefix}`
@@ -34,6 +35,8 @@ const errors = [];
 let fresh = true;
 let rateLimited = false;
 let missingSummary = false;
+let historyFixture = "valid";
+let commitsRequests = 0;
 const hostileComment = '<img src=x onerror="window.statusPageXss=true">[click](javascript:alert(1))';
 let page;
 try {
@@ -41,6 +44,10 @@ try {
   const context = await browser.newContext({ serviceWorkers: "block" });
   await context.route(`${publicSite}/**`, async (route) => {
     const target = new URL(route.request().url());
+    if (target.pathname.endsWith("/response-times.json") && historyFixture !== "valid") {
+      const body = historyFixture === "partial" ? JSON.stringify({ [config.sites[0].slug]: [120] }) : "{";
+      await route.fulfill({ status: 200, contentType: "application/json", body }); return;
+    }
     const response = await fetch(`${origin}${target.pathname}${target.search}`);
     await route.fulfill({ status: response.status, contentType: response.headers.get("content-type"), body: Buffer.from(await response.arrayBuffer()) });
   });
@@ -49,6 +56,7 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await context.route("https://api.github.com/**", async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/commits")) commitsRequests++;
     let body = [];
     if (url.pathname.includes("/actions/workflows/")) {
       body = { workflow_runs: [{ status: "completed", conclusion: "success", updated_at: new Date(Date.now() - (fresh ? 60_000 : 3_600_000)).toISOString() }] };
@@ -87,6 +95,18 @@ try {
   assert.equal(await page.locator(".sparkline").count(), 2);
   assert.equal(await page.locator(".sparkline polyline").count(), 2);
   assert.match(await page.locator(".sparkline-link").first().getAttribute("aria-label"), /response-time graph/);
+  for (const [index, site] of config.sites.entries()) {
+    const card = page.locator(".live-status article").nth(index);
+    assert.equal(await card.locator(".sparkline").count(), 1);
+    assert.equal(await card.locator(".history-link").count(), 1);
+    assert.match(await card.locator(".sparkline-link").getAttribute("aria-label"), new RegExp(site.name));
+    assert.match(await card.locator("polyline").getAttribute("points"), /^0\.0,[0-9.]+ .*120\.0,[0-9.]+$/);
+    assert.equal(await card.evaluate((element) => getComputedStyle(element).borderLeftColor), "rgb(32, 191, 107)");
+  }
+  assert.match(await page.locator(".sparkline-link").first().getAttribute("aria-label"), new RegExp(`latest ${responseHistory[config.sites[0].slug].at(-1)} milliseconds`));
+  await page.locator(".sparkline-link").first().focus();
+  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("sparkline-link")), true);
+  assert.equal(commitsRequests, 0);
   assert.equal(new URL(await page.locator(".history-link").first().getAttribute("href")).pathname, "/history/hackathon-website");
   const lightBackground = await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor);
   await page.getByRole("button", { name: "Dark theme" }).click();
@@ -95,6 +115,10 @@ try {
   const darkBackground = await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor);
   assert.notEqual(darkBackground, lightBackground);
   assert.equal(darkBackground, "rgb(0, 0, 0)");
+  await page.setViewportSize({ width: 390, height: 900 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.equal(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor), "rgb(0, 0, 0)");
+  await page.setViewportSize({ width: 1280, height: 900 });
   assert.equal(await page.evaluate(() => localStorage.getItem("nwplus-theme")), "dark");
   await page.reload();
   await page.getByText("Monitoring checks completed recently.").waitFor();
@@ -109,6 +133,15 @@ try {
   assert.equal(await page.locator("canvas").count(), 1);
   await page.goto(`${origin}${prefix}/`);
   await page.getByText("Monitoring checks completed recently.").waitFor();
+  historyFixture = "partial";
+  await page.reload();
+  await page.getByText("Monitoring checks completed recently.").waitFor();
+  assert.equal(await page.locator(".sparkline").count(), 0);
+  historyFixture = "malformed";
+  await page.reload();
+  await page.getByText("Monitoring checks completed recently.").waitFor();
+  assert.equal(await page.locator(".sparkline").count(), 0);
+  historyFixture = "valid";
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow at ${width}px`);
