@@ -7,6 +7,7 @@ const html = await readFile(join(dir, "index.html"), "utf8");
 assert.match(html, /nwPlus service status/);
 assert.doesNotMatch(html, /Error response|File not found/);
 await readFile(join(dir, "404.html"));
+await readFile(join(dir, "theme-toggle.css"));
 const config = JSON.parse(await readFile(".upptimerc.yml", "utf8"));
 if (config["status-website"].cname) {
   assert.equal((await readFile(join(dir, "CNAME"), "utf8")).trim(), config["status-website"].cname);
@@ -26,4 +27,5 @@ async function inspect(path) {
 }
 await inspect(dir);
 assert.ok(bundles > 0);
+assert.match(html, /theme-toggle/);
 console.log(`Validated Upptime HTML, fallback and ${bundles} browser bundles.`);

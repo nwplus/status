@@ -7,6 +7,7 @@ const require = createRequire(new URL("../.build/status-page/package.json", impo
 const { load } = require("js-yaml");
 const lockBytes = await readFile("locked-build/site/package-lock.json");
 const review = JSON.parse(await readFile("locked-build/site/dependency-review.json", "utf8"));
+const config = JSON.parse(await readFile(".upptimerc.yml", "utf8"));
 assert.equal(createHash("sha256").update(lockBytes.toString().replaceAll("\r\n", "\n")).digest("hex"), review.lockSha256, "Dependency review must cover the current lockfile");
 
 const workflowsDir = join(process.cwd(), ".github", "workflows");
@@ -60,6 +61,9 @@ for (const file of files) {
   }
   if (file === "uptime.yml" && workflow.jobs.release.if !== "vars.UPTIME_ENABLED == 'true' && github.ref == 'refs/heads/main'") {
     invalidPermissions.push(`${file}: monitoring activation guard missing`);
+  }
+  if (file === "uptime.yml" && !source.includes(`cron: "${config.workflowSchedule.uptime}"`)) {
+    invalidPermissions.push(`${file}: schedule differs from .upptimerc.yml`);
   }
   if (source.includes("secrets.")) invalidPermissions.push(`${file}: unexpected stored credential reference`);
   for (const [name, job] of Object.entries(workflow.jobs)) {
