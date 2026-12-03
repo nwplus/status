@@ -10,6 +10,9 @@ const { chromium } = require("playwright");
 const dir = resolve(".build/status-page/__sapper__/export");
 const config = JSON.parse(await readFile(".upptimerc.yml", "utf8"));
 const prefix = config["status-website"].baseUrl || "";
+const publicSite = config["status-website"].cname
+  ? `https://${config["status-website"].cname}${prefix}`
+  : `https://${config.owner}.github.io/${config.repo}`;
 const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json" };
 const server = createServer(async (req, res) => {
   try {
@@ -30,12 +33,13 @@ const browser = await chromium.launch({ headless: true, channel: "chrome" });
 const errors = [];
 let fresh = true;
 let rateLimited = false;
+let missingSummary = false;
 const hostileComment = '<img src=x onerror="window.statusPageXss=true">[click](javascript:alert(1))';
 let page;
 try {
   // Browser routing cannot intercept service-worker fetches to the mocked Pages host.
   const context = await browser.newContext({ serviceWorkers: "block" });
-  await context.route("https://nwplus.github.io/status/**", async (route) => {
+  await context.route(`${publicSite}/**`, async (route) => {
     const target = new URL(route.request().url());
     const response = await fetch(`${origin}${target.pathname}${target.search}`);
     await route.fulfill({ status: response.status, contentType: response.headers.get("content-type"), body: Buffer.from(await response.arrayBuffer()) });
@@ -59,6 +63,9 @@ try {
   });
   await context.route("https://raw.githubusercontent.com/**", async (route) => {
     assert.match(route.request().url(), /\/nwplus\/status\/main\//);
+    if (missingSummary && route.request().url().endsWith("summary.json")) {
+      await route.fulfill({ status: 404, body: "Not found" }); return;
+    }
     const summary = config.sites.map((site) => ({ ...site, icon: `${origin}${prefix}/nwplus-logo.svg`, status: "up", uptime: "100%", uptimeDay: "100%", uptimeWeek: "100%", time: 120, timeDay: 120, timeWeek: 120 }));
     const raw = JSON.stringify(summary);
     const checkedAt = new Date(Date.now() - (fresh ? 60_000 : 3_600_000)).toISOString();
@@ -87,6 +94,12 @@ try {
   await page.goto(`${origin}${prefix}/`);
   await page.getByRole("heading", { name: "Status temporarily unavailable" }).waitFor();
   assert.equal(await page.locator("input").count(), 0);
+  rateLimited = false;
+  missingSummary = true;
+  await page.evaluate(() => localStorage.clear());
+  await page.goto(`${origin}${prefix}/`);
+  await page.getByText("Monitoring data unavailable; current availability is unknown.").waitFor();
+  assert.equal(await page.locator(".live-status article.up").count(), 0);
   assert.deepEqual(errors, []);
   console.log("Browser checks passed: healthy/stale data, escaped incident comments, credential-free rate limits, desktop and mobile.");
 } catch (error) {

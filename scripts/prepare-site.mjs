@@ -87,6 +87,13 @@ await replaceOnce("src/components/LiveStatus.svelte", '  {:else if sites.length}
     <p role="status">{monitorFresh ? "Monitoring checks completed recently." : "Monitoring updates are delayed. Current availability is unknown; values below are last recorded."}</p>`);
 await replaceOnce("src/components/LiveStatus.svelte", 'class={`${site.status} link graph`}', 'class={`${monitorFresh ? site.status : "unknown"} link graph`}');
 await replaceOnce("src/components/LiveStatus.svelte", '<a href={`${config.path}/history/${site.slug}`}>{site.name}</a>', '<a href={`${config.path}/history/${site.slug}`}>{site.name}</a> <span>{monitorFresh ? site.status : "unknown"}</span>');
+await replaceOnce("src/components/LiveStatus.svelte", `    {/each}
+  {/if}
+</section>`, `    {/each}
+  {:else}
+    <p role="status">Monitoring data unavailable; current availability is unknown.</p>
+  {/if}
+</section>`);
 // Background PNG generation is excluded; Upptime's interactive history charts remain.
 const livePath = join(site, "src/components/LiveStatus.svelte");
 const liveSource = await readFile(livePath, "utf8");

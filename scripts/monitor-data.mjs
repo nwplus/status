@@ -24,6 +24,7 @@ export async function loadStatus(config) {
   if (!summaryResponse.ok) throw new Error("Status summary unavailable");
   const summaryText = await summaryResponse.text();
   const sites = JSON.parse(summaryText);
+  if (!Array.isArray(sites)) throw new Error("Invalid status summary");
   let fresh = false;
   try {
     const response = await fetch(`${base}/monitoring.json`, { cache: "no-store" });
