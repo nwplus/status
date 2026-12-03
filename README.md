@@ -31,7 +31,7 @@ not portal sign-in or application functionality.
 The default Pages HTML, CSS and logo were verified over HTTPS before custom DNS;
 the custom domain now serves the same page over enforced HTTPS.
 The monitoring job uses repository variable `UPTIME_ENABLED=true` and a five-minute
-schedule at minutes 1, 6, 11, and so on, avoiding the top-of-hour load window.
+schedule at minutes 3, 8, 13, and so on, avoiding the top-of-hour load window.
 That cron expression is kept in `.upptimerc.yml` and the generated workflow; a
 matching schedule-change commit is now on `main` to reactivate GitHub's scheduler
 after a stopped-schedule condition. No `schedule` event has appeared in the live
