@@ -1,8 +1,7 @@
 # Workflow activation gate
 
-GitHub Actions remains disabled for this repository. This file records the
-review boundary for the imported Upptime workflows; it is not an approval to
-enable Actions, Pages, or the custom domain.
+GitHub Actions is enabled for the locked site build and guarded monitoring job.
+This file records their review boundary and the disabled imported workflows.
 
 ## Reviewed action refs
 
@@ -39,16 +38,16 @@ fallbacks are removed. Only the repository-scoped workflow token is used for
 monitor history/issues and isolated Pages publication. Compilation has read-only
 repository permissions and receives no injected secrets.
 
-- [ ] Run `node scripts/check-workflows.mjs` and review its output.
+- [x] Run `node scripts/check-workflows.mjs` and review its output locally and in Linux CI.
 - [ ] Recheck each pinned commit, action source, runtime, dependencies,
       lifecycle scripts, and GitHub advisory state.
-- [ ] Decide whether the Node 12 `upptime/updates` action should remain in the
-      repository. Do not enable its scheduled workflow without that decision.
+- [x] Keep the Node 12 `upptime/updates` job disabled; it has no role in the locked build.
 - [ ] Confirm the repository's Actions policy and the minimum token permissions
       under the eventual `nwplus` organization.
-- [ ] Confirm issue creation, history commits, and Pages deployment in a
-      disposable test repository before enabling production monitoring.
-- [ ] Verify the generated site and custom-domain HTTPS before changing DNS.
+- [x] Verify real HTTP checks, validated history commits and Pages deployment.
+- [x] Verify default Pages HTTPS and custom-domain build/browser tests before DNS.
+- [ ] Verify custom-domain certificate and enforce HTTPS after propagation.
+- [ ] Verify incident creation/recovery in an isolated controlled test; do not induce a real outage.
 
 The `setup`, `update-template`, `updates`, `graphs`, `summary`, `response-time`
 and old `site` jobs are disabled. Monitoring is consolidated in the guarded
@@ -61,4 +60,6 @@ lockfile has no high/critical advisory findings as of this review; Svelte's SSR
 advisories are bounded by the source conditions documented in locked-build/README.
 The pinned monitor action bundles optional notification code that is unused here;
 its advisory report is not evidence of equivalent reachable flaws in HTTP checks.
-Live incident creation/recovery and Linux CI still require execution verification.
+Linux CI passes export, regressions and browser checks. The first real monitor run
+and public freshness record are verified. Live incident creation/recovery remains
+unverified; the locked browser tests use fixtures and do not claim that coverage.

@@ -4,7 +4,7 @@ Purpose: independent public HTTP availability and incident history, outside the 
 
 Keep only public targets here. Never commit credentials, authenticated journey scripts or private telemetry. Grafana owns Slack notifications; do not introduce duplicate webhook delivery.
 
-Actions is disabled pending workflow/action/dependency review. Do not enable or deploy merely because configuration parses. Pin reviewed actions, scope workflow permissions, and review automatic workflow regeneration before activation. Run no package installs until dependency and lifecycle-script review.
+Actions is enabled only for the reviewed locked site build and guarded monitoring workflow. Do not enable legacy jobs merely because configuration parses. Pin reviewed actions, scope workflow permissions, and review automatic workflow regeneration before any change. Run no package installs until dependency and lifecycle-script review.
 
 Validate configuration with `node -e "JSON.parse(require('fs').readFileSync('.upptimerc.yml','utf8'))"`, inspect workflow diffs and check `git diff --check`. The workflow checker parses YAML using the locked build dependencies, so prepare the source and run the frozen install first (locked-build/README.md). Run the monitor-data tests, export validator and browser checks. Once activation is authorized and reviewed, verify actual check runs, incident history, Pages rendering and HTTPS. No database or shared-server changes are needed.
 

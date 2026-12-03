@@ -4,7 +4,13 @@ Public availability history for nwPlus services, powered by [Upptime](https://gi
 
 ## Current state
 
-GitHub Actions is disabled. GitHub Pages and the custom domain are not activated. The configured targets are the nwHacks website and hacker portal. No imported demo history is included. Grafana handles private Slack alerts; this repository has no Slack credentials and must not send duplicate alerts.
+GitHub Actions, the locked site build and the two public monitors are active.
+The first real checks returned HTTP 200 for the nwHacks website and hacker portal,
+and the validated freshness record is public. GitHub Pages is deployed and the
+DNS-only custom-domain record is published. GitHub certificate provisioning and
+HTTPS enforcement are pending propagation (last checked 2026-12-03 UTC).
+Grafana handles private Slack alerts; this repository has no Slack credentials
+and must not send duplicate alerts.
 
 The website uses the official Upptime source at a fixed commit and a reviewed
 311-package lockfile. `Locked Site CI` installs with lifecycle hooks disabled,
@@ -12,13 +18,17 @@ builds with read-only access, tests the page in Chrome, and publishes from a
 separate job. See [locked-build/README.md](locked-build/README.md) for local commands
 and [WORKFLOW-AUDIT.md](WORKFLOW-AUDIT.md) for the review boundary.
 
-Configuration lives in `.upptimerc.yml` (JSON is valid YAML). Until custom-domain activation, the planned Pages path is `/status`. A successful HTTP check proves reachability, not portal sign-in or application functionality.
+Configuration lives in `.upptimerc.yml` (JSON is valid YAML). The custom domain is
+`status.nwplus.io` at the root path. A successful HTTP check proves reachability,
+not portal sign-in or application functionality.
 
-## Activation
+## Operation
 
-Actions remains disabled until the locked workflow is reviewed. After enabling,
-run `Locked Site CI` on `main` and verify the Pages hostname before custom DNS.
-The monitoring job additionally requires repository variable `UPTIME_ENABLED=true`.
+`Locked Site CI` runs on relevant `main` changes, daily and by manual dispatch.
+The default Pages HTML, CSS and logo were verified over HTTPS before custom DNS.
+The monitoring job uses repository variable `UPTIME_ENABLED=true` and a five-minute
+schedule subject to GitHub delays. Linux export and Chrome tests pass in both
+default Pages and custom-domain modes.
 Legacy template, dependency-update, graph-image and unlocked site jobs are
 disabled. Upstream regeneration must not replace these controls.
 
