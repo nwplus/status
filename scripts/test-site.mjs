@@ -65,7 +65,7 @@ try {
     } else if (url.pathname.endsWith("/commits") && url.searchParams.get("path")?.startsWith("history/")) {
       body = Array.from({ length: 8 }, (_, index) => {
         const date = new Date(Date.parse("2026-12-03T00:00:00Z") + index * 60_000).toISOString();
-        return { created_at: date, commit: { message: `Hackathon website is up (200 in ${90 + index * 10}ms) [skip ci]`, committer: { date } } };
+        return { created_at: date, commit: { message: `nwHacks website is up (200 in ${90 + index * 10}ms) [skip ci]`, committer: { date } } };
       }).reverse();
     } else if (url.pathname.endsWith("/issues/1/comments")) {
       body = [{ id: 123, body: hostileComment, created_at: "2026-12-01T00:00:00Z", user: { login: 'test-user', html_url: 'javascript:alert(1)' }, html_url: 'javascript:alert(1)' }];
@@ -128,7 +128,7 @@ try {
   assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
   assert.equal(await page.getByRole("button", { name: "Dark theme" }).getAttribute("aria-pressed"), "false");
   await page.locator(".history-link").first().click();
-  await page.getByRole("heading", { name: "Hackathon website" }).waitFor();
+  await page.getByRole("heading", { name: "nwHacks website" }).waitFor();
   await page.locator("canvas").waitFor();
   assert.equal(await page.locator("canvas").count(), 1);
   await page.goto(`${origin}${prefix}/`);
