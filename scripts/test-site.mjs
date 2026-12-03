@@ -55,7 +55,10 @@ try {
     } else if (rateLimited) {
       await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ message: "API rate limit exceeded" }) }); return;
     } else if (url.pathname.endsWith("/commits") && url.searchParams.get("path")?.startsWith("history/")) {
-      body = [{ created_at: "2026-12-03T00:00:00Z", commit: { message: "Hackathon website is up (200 in 120ms) [skip ci]", committer: { date: "2026-12-03T00:00:00Z" } } }];
+      body = Array.from({ length: 8 }, (_, index) => {
+        const date = new Date(Date.parse("2026-12-03T00:00:00Z") + index * 60_000).toISOString();
+        return { created_at: date, commit: { message: `Hackathon website is up (200 in ${90 + index * 10}ms) [skip ci]`, committer: { date } } };
+      }).reverse();
     } else if (url.pathname.endsWith("/issues/1/comments")) {
       body = [{ id: 123, body: hostileComment, created_at: "2026-12-01T00:00:00Z", user: { login: 'test-user', html_url: 'javascript:alert(1)' }, html_url: 'javascript:alert(1)' }];
     } else if (url.pathname.endsWith("/issues/1")) {
@@ -77,9 +80,13 @@ try {
   await page.goto(`${origin}${prefix}/`);
   await page.waitForLoadState("networkidle");
   await page.getByText("Monitoring checks completed recently.").waitFor();
+  await page.locator(".sparkline").first().waitFor();
   assert.match(await page.locator("body").evaluate((element) => getComputedStyle(element).fontFamily), /sans-serif/);
   assert.equal(await page.locator(".live-status article.up").count(), 2);
   assert.equal(await page.locator(".history-link").count(), 2);
+  assert.equal(await page.locator(".sparkline").count(), 2);
+  assert.equal(await page.locator(".sparkline polyline").count(), 2);
+  assert.match(await page.locator(".sparkline-link").first().getAttribute("aria-label"), /response-time graph/);
   assert.equal(new URL(await page.locator(".history-link").first().getAttribute("href")).pathname, "/history/hackathon-website");
   const lightBackground = await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor);
   await page.getByRole("button", { name: "Dark theme" }).click();
@@ -87,6 +94,7 @@ try {
   assert.equal(await page.getByRole("button", { name: "Dark theme" }).getAttribute("aria-pressed"), "true");
   const darkBackground = await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor);
   assert.notEqual(darkBackground, lightBackground);
+  assert.equal(darkBackground, "rgb(0, 0, 0)");
   assert.equal(await page.evaluate(() => localStorage.getItem("nwplus-theme")), "dark");
   await page.reload();
   await page.getByText("Monitoring checks completed recently.").waitFor();

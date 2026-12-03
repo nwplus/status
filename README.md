@@ -31,10 +31,10 @@ the custom domain now serves the same page over enforced HTTPS.
 The monitoring job uses repository variable `UPTIME_ENABLED=true` and a five-minute
 schedule at minutes 1, 6, 11, and so on, avoiding the top-of-hour load window.
 That cron expression is kept in `.upptimerc.yml` and the generated workflow; a
-matching schedule-change commit is prepared on the feature branch to reactivate
-GitHub's scheduler after a stopped-schedule condition. It must land on `main`
-before a scheduled run can be verified. Linux export and Chrome tests pass in both
-default Pages and custom-domain modes.
+matching schedule-change commit is now on `main` to reactivate GitHub's scheduler
+after a stopped-schedule condition. No `schedule` event has appeared in the live
+run history yet, so activation remains pending verification. Linux export and
+Chrome tests pass in both default Pages and custom-domain modes.
 Legacy template, dependency-update, graph-image and unlocked site jobs are
 disabled. Upstream regeneration must not replace these controls.
 
@@ -42,7 +42,9 @@ Each monitor run refreshes every target, regenerates the Upptime summary, and
 validates timestamps and status consistency before publishing a hash-bound
 freshness record. The page refreshes every minute and shows unknown availability
 after twenty minutes without matching, validated data. Incident comments are
-escaped text. The public page never accepts GitHub credentials.
+escaped text. The public page never accepts GitHub credentials. Each live-status
+card shows a compact response-time sparkline linked to its full history, and the
+navigation toggle switches between light and black dark themes.
 
 Template provenance: `upptime/upptime@c1e8c45b3559ad332a16ecf1789e67bd811e9d3e` (2026-11-23). Application code and status-page source remain separate deployments.
 

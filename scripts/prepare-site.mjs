@@ -59,7 +59,49 @@ for (const file of ["LiveStatus.svelte", "Summary.svelte"]) {
   await writeFile(path, source.replaceAll("/master/", "/main/"));
 }
 await copyFile(join(root, "scripts/monitor-data.mjs"), join(site, "src/utils/monitor-data.mjs"));
+await replaceOnce("src/components/LiveStatus.svelte", '  import { createOctokit, handleError } from "../utils/createOctokit";', '  import { cachedResponse, createOctokit, handleError } from "../utils/createOctokit";');
 await replaceOnce("src/components/LiveStatus.svelte", '  let loading = true;', '  let loading = true;\n  let monitorFresh = false;\n  import { loadStatus } from "../utils/monitor-data.mjs";');
+await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  let sites = [];
+  let responseHistory = {};
+
+  function responseTimes(commits) {
+    return commits.slice().reverse().map((commit) => {
+      const message = commit.commit.message;
+      const start = message.indexOf(" in ");
+      const end = message.indexOf("ms", start);
+      return start >= 0 && end > start ? Number(message.slice(start + 4, end)) : null;
+    }).filter((value) => Number.isFinite(value)).slice(-28);
+  }
+
+  function sparklinePoints(values = []) {
+    if (values.length < 2) return "";
+    const min = Math.min(...values);
+    const range = Math.max(...values) - min || 1;
+    return values.map((value, index) => {
+      const x = (index / (values.length - 1)) * 120;
+      const y = 28 - ((value - min) / range) * 22;
+      return x.toFixed(1) + "," + y.toFixed(1);
+    }).join(" ");
+  }
+
+  function sparklineLabel(site, values = []) {
+    if (!values.length) return "Response-time graph unavailable for " + site.name;
+    return site.name + " response-time graph, latest " + values[values.length - 1] + " milliseconds";
+  }
+
+  async function loadResponseHistory() {
+    const entries = await Promise.all(config.sites.map(async (site) => {
+      try {
+        const response = await cachedResponse("commits-" + owner + "-" + repo + "-" + site.slug, () =>
+          octokit.repos.listCommits({ owner, repo, path: "history/" + site.slug + ".yml", per_page: 28 })
+        );
+        return [site.slug, responseTimes(response.data)];
+      } catch {
+        return [site.slug, []];
+      }
+    }));
+    responseHistory = Object.fromEntries(entries);
+  }`);
 await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
     try {
       const res = await fetch(\`\${userContentBaseUrl}/\${owner}/\${repo}/main/history/summary.json\`);
@@ -80,6 +122,7 @@ await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
       if (form) form.classList.remove("changed");
     }
     refresh();
+    loadResponseHistory();
     const timer = setInterval(refresh, 60000);
     return () => clearInterval(timer);
   });`);
@@ -94,7 +137,14 @@ await replaceOnce("src/components/LiveStatus.svelte", `    {/each}
     <p role="status">Monitoring data unavailable; current availability is unknown.</p>
   {/if}
 </section>`);
-await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `        <a class="history-link" href={\`\${config.path}/history/\${site.slug}\`}>
+await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `        {#if responseHistory[site.slug] && responseHistory[site.slug].length > 1}
+          <a class="sparkline-link" href={\`\${config.path}/history/\${site.slug}\`} aria-label={sparklineLabel(site, responseHistory[site.slug])}>
+            <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true">
+              <polyline points={sparklinePoints(responseHistory[site.slug])} />
+            </svg>
+          </a>
+        {/if}
+        <a class="history-link" href={\`\${config.path}/history/\${site.slug}\`}>
           View response-time history <span aria-hidden="true">↗</span>
         </a>
       </article>`);
@@ -121,6 +171,35 @@ await replaceOnce("src/components/LiveStatus.svelte", `  .data {
   .history-link:focus-visible {
     opacity: 1;
     text-decoration: underline;
+  }
+  .sparkline-link {
+    display: block;
+    margin: 0.9rem 0 0.15rem;
+    max-width: 16rem;
+    color: var(--nav-current-border-bottom-color);
+  }
+  .sparkline {
+    display: block;
+    height: 2.25rem;
+    overflow: visible;
+    width: 100%;
+  }
+  .sparkline polyline {
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 2.5;
+    vector-effect: non-scaling-stroke;
+  }
+  .up .sparkline-link { color: var(--up-border-left-color); }
+  .down .sparkline-link { color: var(--down-border-left-color); }
+  .degraded .sparkline-link { color: var(--degraded-border-left-color); }
+  .sparkline-link:hover,
+  .sparkline-link:focus-visible {
+    opacity: 0.78;
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
   }`);
 await replaceOnce("src/components/Nav.svelte", '  import config from "../data/config.json";\n', '  import config from "../data/config.json";\n  import { onMount } from "svelte";\n');
 await replaceOnce("src/components/Nav.svelte", `  export let segment;
