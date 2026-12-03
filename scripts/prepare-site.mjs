@@ -176,6 +176,21 @@ await replaceOnce("src/components/LiveStatus.svelte", `  .data {
     padding: 0.15rem 0.25rem;
     border-radius: 0.2rem;
   }
+  .live-status {
+    display: grid;
+    gap: 0.75rem;
+  }
+  .live-status > [role="status"] {
+    grid-column: 1 / -1;
+  }
+  .live-status > article + article {
+    margin-top: 0;
+  }
+  @media (min-width: 600px) {
+    .live-status {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
   .history-link {
     display: inline-flex;
     gap: 0.35rem;

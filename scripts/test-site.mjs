@@ -108,6 +108,10 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("sparkline-link")), true);
   assert.equal(commitsRequests, 0);
   assert.equal(new URL(await page.locator(".history-link").first().getAttribute("href")).pathname, "/history/hackathon-website");
+  const desktopCards = await Promise.all([0, 1].map((index) => page.locator(".live-status article").nth(index).boundingBox()));
+  assert.ok(desktopCards[0] && desktopCards[1]);
+  assert.ok(Math.abs(desktopCards[0].y - desktopCards[1].y) < 2);
+  assert.ok(desktopCards[1].x > desktopCards[0].x);
   const lightBackground = await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor);
   await page.getByRole("button", { name: "Dark theme" }).click();
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
@@ -118,6 +122,9 @@ try {
   await page.setViewportSize({ width: 390, height: 900 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.equal(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor), "rgb(0, 0, 0)");
+  const mobileCards = await Promise.all([0, 1].map((index) => page.locator(".live-status article").nth(index).boundingBox()));
+  assert.ok(mobileCards[0] && mobileCards[1]);
+  assert.ok(mobileCards[1].y > mobileCards[0].y);
   await page.setViewportSize({ width: 1280, height: 900 });
   assert.equal(await page.evaluate(() => localStorage.getItem("nwplus-theme")), "dark");
   await page.reload();
