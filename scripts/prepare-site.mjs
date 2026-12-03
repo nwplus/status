@@ -85,7 +85,7 @@ await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
   });`);
 await replaceOnce("src/components/LiveStatus.svelte", '  {:else if sites.length}', `  {:else if sites.length}
     <p role="status">{monitorFresh ? "Monitoring checks completed recently." : "Monitoring updates are delayed. Current availability is unknown; values below are last recorded."}</p>`);
-await replaceOnce("src/components/LiveStatus.svelte", 'class={`${site.status} link graph`}', 'class={`${monitorFresh ? site.status : "unknown"} link graph`}');
+await replaceOnce("src/components/LiveStatus.svelte", 'class={`${site.status} link graph`}', 'class={`${monitorFresh ? site.status : "unknown"} graph`}');
 await replaceOnce("src/components/LiveStatus.svelte", '<a href={`${config.path}/history/${site.slug}`}>{site.name}</a>', '<a href={`${config.path}/history/${site.slug}`}>{site.name}</a> <span>{monitorFresh ? site.status : "unknown"}</span>');
 await replaceOnce("src/components/LiveStatus.svelte", `    {/each}
   {/if}
@@ -94,6 +94,111 @@ await replaceOnce("src/components/LiveStatus.svelte", `    {/each}
     <p role="status">Monitoring data unavailable; current availability is unknown.</p>
   {/if}
 </section>`);
+await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `        <a class="history-link" href={\`\${config.path}/history/\${site.slug}\`}>
+          View response-time history <span aria-hidden="true">↗</span>
+        </a>
+      </article>`);
+await replaceOnce("src/components/LiveStatus.svelte", `  .data {
+    padding: 0.15rem 0.25rem;
+    border-radius: 0.2rem;
+  }`, `  .data {
+    padding: 0.15rem 0.25rem;
+    border-radius: 0.2rem;
+  }
+  .history-link {
+    display: inline-flex;
+    gap: 0.35rem;
+    margin-top: 0.8rem;
+    position: relative;
+    z-index: 1;
+    color: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    opacity: 0.82;
+    text-decoration: none;
+  }
+  .history-link:hover,
+  .history-link:focus-visible {
+    opacity: 1;
+    text-decoration: underline;
+  }`);
+await replaceOnce("src/components/Nav.svelte", '  import config from "../data/config.json";\n', '  import config from "../data/config.json";\n  import { onMount } from "svelte";\n');
+await replaceOnce("src/components/Nav.svelte", `  export let segment;
+</script>`, `  export let segment;
+  let theme = "light";
+  const themeStorageKey = "nwplus-theme";
+
+  function systemTheme() {
+    return typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  }
+
+  function setTheme(next) {
+    theme = next;
+    if (typeof document !== "undefined") document.documentElement.dataset.theme = next;
+    try { localStorage.setItem(themeStorageKey, next); } catch {}
+  }
+
+  onMount(() => {
+    let stored = "";
+    try { stored = localStorage.getItem(themeStorageKey) || ""; } catch {}
+    setTheme(stored === "dark" || stored === "light" ? stored : systemTheme());
+  });
+</script>`);
+await replaceOnce("src/components/Nav.svelte", "    <ul>\n", "    <div class=\"nav-actions\">\n      <ul>\n");
+await replaceOnce("src/components/Nav.svelte", `    </ul>
+  </div>
+</nav>`, `      </ul>
+      <button
+        class="theme-toggle"
+        type="button"
+        on:click={() => setTheme(theme === "dark" ? "light" : "dark")}
+        aria-pressed={theme === "dark"}
+        aria-label="Dark theme"
+        title={theme === "dark" ? "Use light theme" : "Use dark theme"}
+      >
+        <span aria-hidden="true">{theme === "dark" ? "☀" : "☾"}</span>
+      </button>
+    </div>
+  </div>
+</nav>`);
+await replaceOnce("src/components/Nav.svelte", `  .container {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }`, `  .container {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .nav-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  .theme-toggle {
+    align-items: center;
+    background: var(--card-background-color);
+    border: 1px solid var(--card-border-color);
+    border-radius: 999px;
+    color: inherit;
+    cursor: pointer;
+    display: inline-flex;
+    font-size: 1.1rem;
+    height: 2.25rem;
+    justify-content: center;
+    line-height: 1;
+    padding: 0;
+    width: 2.25rem;
+  }
+  .theme-toggle:hover,
+  .theme-toggle:focus-visible {
+    border-color: var(--nav-current-border-bottom-color);
+    outline: 2px solid var(--nav-current-border-bottom-color);
+    outline-offset: 2px;
+  }`);
+await replaceOnce("src/routes/_layout.svelte", '  <link rel="stylesheet" href={`${config.path}/global.css`} />', '  <link rel="stylesheet" href={`${config.path}/global.css`} />\n  <link rel="stylesheet" href={`${config.path}/theme-toggle.css`} />');
 // Background PNG generation is excluded; Upptime's interactive history charts remain.
 const livePath = join(site, "src/components/LiveStatus.svelte");
 const liveSource = await readFile(livePath, "utf8");

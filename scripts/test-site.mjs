@@ -54,6 +54,8 @@ try {
       body = { workflow_runs: [{ status: "completed", conclusion: "success", updated_at: new Date(Date.now() - (fresh ? 60_000 : 3_600_000)).toISOString() }] };
     } else if (rateLimited) {
       await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ message: "API rate limit exceeded" }) }); return;
+    } else if (url.pathname.endsWith("/commits") && url.searchParams.get("path")?.startsWith("history/")) {
+      body = [{ created_at: "2026-12-03T00:00:00Z", commit: { message: "Hackathon website is up (200 in 120ms) [skip ci]", committer: { date: "2026-12-03T00:00:00Z" } } }];
     } else if (url.pathname.endsWith("/issues/1/comments")) {
       body = [{ id: 123, body: hostileComment, created_at: "2026-12-01T00:00:00Z", user: { login: 'test-user', html_url: 'javascript:alert(1)' }, html_url: 'javascript:alert(1)' }];
     } else if (url.pathname.endsWith("/issues/1")) {
@@ -77,6 +79,28 @@ try {
   await page.getByText("Monitoring checks completed recently.").waitFor();
   assert.match(await page.locator("body").evaluate((element) => getComputedStyle(element).fontFamily), /sans-serif/);
   assert.equal(await page.locator(".live-status article.up").count(), 2);
+  assert.equal(await page.locator(".history-link").count(), 2);
+  assert.equal(new URL(await page.locator(".history-link").first().getAttribute("href")).pathname, "/history/hackathon-website");
+  const lightBackground = await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor);
+  await page.getByRole("button", { name: "Dark theme" }).click();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+  assert.equal(await page.getByRole("button", { name: "Dark theme" }).getAttribute("aria-pressed"), "true");
+  const darkBackground = await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor);
+  assert.notEqual(darkBackground, lightBackground);
+  assert.equal(await page.evaluate(() => localStorage.getItem("nwplus-theme")), "dark");
+  await page.reload();
+  await page.getByText("Monitoring checks completed recently.").waitFor();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+  assert.equal(await page.getByRole("button", { name: "Dark theme" }).getAttribute("aria-pressed"), "true");
+  await page.getByRole("button", { name: "Dark theme" }).click();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+  assert.equal(await page.getByRole("button", { name: "Dark theme" }).getAttribute("aria-pressed"), "false");
+  await page.locator(".history-link").first().click();
+  await page.getByRole("heading", { name: "Hackathon website" }).waitFor();
+  await page.locator("canvas").waitFor();
+  assert.equal(await page.locator("canvas").count(), 1);
+  await page.goto(`${origin}${prefix}/`);
+  await page.getByText("Monitoring checks completed recently.").waitFor();
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow at ${width}px`);
