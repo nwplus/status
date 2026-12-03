@@ -9,7 +9,9 @@ The first real checks returned HTTP 200 for the nwHacks website and hacker porta
 and the validated freshness record is public. GitHub Pages is deployed and the
 DNS-only custom-domain record is published. The custom-domain binding was
 reset on 2026-12-03 UTC; the certificate is now approved through 2027-03-03,
-HTTPS enforcement is enabled, and HTTP redirects to HTTPS.
+HTTPS enforcement is enabled, and HTTP redirects to HTTPS. The final live check
+on 2026-12-03 UTC returned 200 over normal TLS for the page, `/global.css` and
+`/nwplus-logo.svg`, and returned HTTP 301 to HTTPS from the plain-HTTP URL.
 Grafana handles private Slack alerts; this repository has no Slack credentials
 and must not send duplicate alerts.
 

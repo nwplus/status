@@ -46,7 +46,10 @@ repository permissions and receives no injected secrets.
       under the eventual `nwplus` organization.
 - [x] Verify real HTTP checks, validated history commits and Pages deployment.
 - [x] Verify default Pages HTTPS and custom-domain build/browser tests before DNS.
-- [x] Verify custom-domain certificate and enforce HTTPS after propagation.
+- [x] Verify custom-domain certificate and enforce HTTPS after propagation. The
+      2026-12-03 live check read `approved` and `https_enforced=true` from the
+      Pages API (expiry 2027-03-03); the page, stylesheet and logo returned 200
+      over normal TLS, and HTTP returned 301 to HTTPS.
 - [ ] Verify incident creation/recovery in an isolated controlled test; do not induce a real outage.
 
 The `setup`, `update-template`, `updates`, `graphs`, `summary`, `response-time`
