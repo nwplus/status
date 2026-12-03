@@ -21,6 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Check out reviewed official Upptime site
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
