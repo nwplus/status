@@ -24,28 +24,16 @@ permissions:
   contents: write
 jobs:
   release:
+    if: ${{ false }}
     name: Deploy updates
     runs-on: ubuntu-latest
-    env:
-      GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
     steps:
-      - name: Create GitHub App token
-        id: app_token
-        if: ${{ vars.GH_APP_ID != '' && env.GH_APP_PRIVATE_KEY != '' }}
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
-        with:
-          client-id: ${{ vars.GH_APP_ID }}
-          private-key: ${{ env.GH_APP_PRIVATE_KEY }}
-      - name: Clear GitHub App private key
-        if: ${{ always() }}
-        shell: bash
-        run: echo "GH_APP_PRIVATE_KEY=" >> "$GITHUB_ENV"
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.head_ref || github.ref_name }}
-          token: ${{ steps.app_token.outputs.token || secrets.GH_PAT || github.token }}
+          token: ${{ github.token }}
       - name: Update code
         uses: upptime/updates@b040558e532ff5cce1b7c0153620f2902ea67929
         env:
-          GH_PAT: ${{ steps.app_token.outputs.token || secrets.GH_PAT || github.token }}
+          GH_PAT: ${{ github.token }}

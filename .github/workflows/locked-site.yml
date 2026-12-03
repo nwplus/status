@@ -1,0 +1,70 @@
+name: Locked Site CI
+on:
+  push:
+    branches: [main]
+    paths: [".upptimerc.yml", "assets/**", "locked-build/**", "scripts/**", ".github/workflows/locked-site.yml"]
+  schedule:
+    - cron: "17 1 * * *"
+  workflow_dispatch:
+concurrency:
+  group: status-site
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PORT: "43182"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check out reviewed official Upptime site
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: upptime/status-page
+          ref: 7a5549f935bf73be827fe42b9bfe3bd61101ebbb
+          path: .build/status-page
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "24.18.0"
+      - run: node scripts/prepare-site.mjs
+      - name: Install locked packages without lifecycle hooks
+        working-directory: .build/status-page
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node scripts/check-workflows.mjs
+      - run: node --test scripts/monitor-data.test.mjs
+      - name: Export official Upptime site
+        working-directory: .build/status-page
+        run: npm run export
+      - run: node scripts/validate-export.mjs
+      - name: Verify rendered page and failure states in Chrome
+        run: node scripts/test-site.mjs
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: status-site
+          path: .build/status-page/__sapper__/export/
+          if-no-files-found: error
+          retention-days: 1
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: status-site
+          path: public
+      - uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453
+        with:
+          github_token: ${{ github.token }}
+          publish_dir: public
+          user_name: "Upptime Bot"
+          user_email: "73812536+upptime-bot@users.noreply.github.com"

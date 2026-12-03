@@ -2,9 +2,15 @@
     "owner":  "nwplus",
     "repo":  "status",
     "user-agent":  "nwplus",
+    "skipDeleteIssues": true,
+    "skipDescriptionUpdate": true,
+    "skipTopicsUpdate": true,
+    "skipHomepageUpdate": true,
+    "i18n": { "allSystemsOperational": "No open incidents" },
     "sites":  [
                   {
                       "name":  "Hackathon website",
+                      "slug": "hackathon-website",
                       "url":  "https://nwhacks.io",
                       "expectedStatusCodes":  [
                                                   200
@@ -12,6 +18,7 @@
                   },
                   {
                       "name":  "Hacker portal",
+                      "slug": "hacker-portal",
                       "url":  "https://portal.nwplus.io",
                       "expectedStatusCodes":  [
                                                   200
@@ -20,6 +27,8 @@
               ],
     "status-website":  {
                            "name":  "nwPlus status",
+                           "logoUrl": "nwplus-logo.svg",
+                           "faviconSvg": "nwplus-logo.svg",
                            "baseUrl":  "/status",
                            "introTitle":  "nwPlus service status",
                            "introMessage":  "Availability history for nwPlus services. Checks run periodically; this page does not verify sign-in or application workflows."

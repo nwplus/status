@@ -19,6 +19,8 @@ newer, dated SHA):
 | `upptime/updates` | `b040558e532ff5cce1b7c0153620f2902ea67929` | Upptime updates, Node 12 action; manual review required | 2026-10-29 |
 | `benc-uk/workflow-dispatch` | `78e99d70d9acaa4e2c98fe781b3cabda5df0228e` | workflow dispatch v1.3.3 | 2026-09-02 |
 | `peaceiris/actions-gh-pages` | `84c30a85c19949d7eee79c4ff27748b70285e453` | Pages deploy v4.1.0, Node 24 action | 2026-05-12 |
+| `actions/upload-artifact` | `b7c566a772e6b6bfb58ed0dc250532a479d7789f` | official v6, Node 24 | 2025-12-12 |
+| `actions/download-artifact` | `37930b1c2abaa49bbe596cd826c3c89aef350131` | official v7, Node 24 | 2025-12-12 |
 
 The refs and dates were resolved from the public repositories on 2026-12-02.
 The action source and package metadata were inspected without installing
@@ -30,9 +32,12 @@ Runtime review on 2026-12-02 found that the pinned Upptime action's site command
 uses two unlocked npm installs, and its graphs command uses unpinned npx
 packages. The upstream lockfile advisory query also reported high and critical
 findings; reachability in the bundled action has not been established. Do not
-run these commands until a locked build and dependency review are complete.
-All imported workflow secret contexts are now empty objects; the status
-repository must not pass inherited notification credentials to Upptime.
+run these commands. Their legacy jobs are disabled. `Locked Site CI` instead
+checks out the fixed official source and runs the reviewed lockfile-based build.
+All imported workflow secret contexts are empty objects, and stored credential
+fallbacks are removed. Only the repository-scoped workflow token is used for
+monitor history/issues and isolated Pages publication. Compilation has read-only
+repository permissions and receives no injected secrets.
 
 - [ ] Run `node scripts/check-workflows.mjs` and review its output.
 - [ ] Recheck each pinned commit, action source, runtime, dependencies,
@@ -45,7 +50,15 @@ repository must not pass inherited notification credentials to Upptime.
       disposable test repository before enabling production monitoring.
 - [ ] Verify the generated site and custom-domain HTTPS before changing DNS.
 
-The `setup`, `update-template`, and `updates` workflows are deliberately
-manual-only in this bootstrap so automatic template regeneration cannot silently
-undo action pinning or permissions hardening. If the upstream generator is used,
-run the checker and review the diff again before committing its output.
+The `setup`, `update-template`, `updates`, `graphs`, `summary`, `response-time`
+and old `site` jobs are disabled. Monitoring is consolidated in the guarded
+`uptime` job. Every target must have a current-run result before a freshness
+record is written; the record binds the exact summary bytes by SHA-256. The page
+rechecks this record every minute. Summary generation preserves incident issues.
+
+Remaining dependency advisories require a reachability assessment. The fixed site
+lockfile has no high/critical advisory findings as of this review; Svelte's SSR
+advisories are bounded by the source conditions documented in locked-build/README.
+The pinned monitor action bundles optional notification code that is unused here;
+its advisory report is not evidence of equivalent reachable flaws in HTTP checks.
+Live incident creation/recovery and Linux CI still require execution verification.

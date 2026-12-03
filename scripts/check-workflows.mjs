@@ -1,5 +1,13 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
+import assert from "node:assert/strict";
+const require = createRequire(new URL("../.build/status-page/package.json", import.meta.url));
+const { load } = require("js-yaml");
+const lockBytes = await readFile("locked-build/site/package-lock.json");
+const review = JSON.parse(await readFile("locked-build/site/dependency-review.json", "utf8"));
+assert.equal(createHash("sha256").update(lockBytes.toString().replaceAll("\r\n", "\n")).digest("hex"), review.lockSha256, "Dependency review must cover the current lockfile");
 
 const workflowsDir = join(process.cwd(), ".github", "workflows");
 const files = (await readdir(workflowsDir)).filter((file) => file.endsWith(".yml") || file.endsWith(".yaml"));
@@ -16,6 +24,8 @@ const reviewedRefs = new Map([
   ["upptime/updates", "b040558e532ff5cce1b7c0153620f2902ea67929"],
   ["benc-uk/workflow-dispatch", "78e99d70d9acaa4e2c98fe781b3cabda5df0228e"],
   ["peaceiris/actions-gh-pages", "84c30a85c19949d7eee79c4ff27748b70285e453"],
+  ["actions/upload-artifact", "b7c566a772e6b6bfb58ed0dc250532a479d7789f"],
+  ["actions/download-artifact", "37930b1c2abaa49bbe596cd826c3c89aef350131"],
 ]);
 
 for (const file of files) {
@@ -27,7 +37,7 @@ for (const file of files) {
   }
 
   const permissions = source.match(/^permissions:\r?\n((?:  .*\r?\n?)*)/m)?.[1] ?? "";
-  if (!permissions.includes("  contents: write")) missingPermissions.push(`${file}: contents: write`);
+  if (file !== "locked-site.yml" && !permissions.includes("  contents: write")) missingPermissions.push(`${file}: contents: write`);
   if (file === "setup.yml" && !permissions.includes("  actions: write")) {
     missingPermissions.push(`${file}: actions: write`);
   }
@@ -42,6 +52,28 @@ for (const file of files) {
   }
   if (/^\s*permissions:\s*write-all/m.test(source) || /^\s+(?:packages|id-token|deployments|security-events):\s*write/m.test(source)) {
     invalidPermissions.push(file);
+  }
+  const workflow = load(source);
+  const legacy = new Set(["site.yml", "graphs.yml", "setup.yml", "updates.yml", "update-template.yml", "response-time.yml", "summary.yml"]);
+  if (legacy.has(file) && workflow.jobs.release.if !== "${{ false }}") {
+    invalidPermissions.push(`${file}: unsafe upstream job must remain disabled`);
+  }
+  if (file === "uptime.yml" && workflow.jobs.release.if !== "vars.UPTIME_ENABLED == 'true' && github.ref == 'refs/heads/main'") {
+    invalidPermissions.push(`${file}: monitoring activation guard missing`);
+  }
+  if (source.includes("secrets.")) invalidPermissions.push(`${file}: unexpected stored credential reference`);
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    const effective = job.permissions || workflow.permissions;
+    if (!effective || typeof effective !== "object") invalidPermissions.push(`${file}/${name}: explicit permissions required`);
+    for (const [scope, access] of Object.entries(effective || {})) {
+      if (access === "write" && !["contents", "issues", "actions"].includes(scope)) invalidPermissions.push(`${file}/${name}: ${scope}:write`);
+    }
+  }
+  if (file === "locked-site.yml") {
+    if (workflow.permissions.contents !== "read" || workflow.jobs.build.permissions) invalidPermissions.push("Site build must inherit contents:read only");
+    if (workflow.jobs.deploy.permissions.contents !== "write") invalidPermissions.push("Site deployment needs contents:write");
+    const build = JSON.stringify(workflow.jobs.build);
+    if (/github\.token|secrets\./.test(build)) invalidPermissions.push("Site build must not receive credentials");
   }
 }
 

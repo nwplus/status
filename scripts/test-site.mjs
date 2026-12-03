@@ -1,0 +1,98 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { createServer } from "node:http";
+import { createHash } from "node:crypto";
+import { extname, join, resolve, sep } from "node:path";
+
+const require = createRequire(resolve(".build/status-page/package.json"));
+const { chromium } = require("playwright");
+const dir = resolve(".build/status-page/__sapper__/export");
+const config = JSON.parse(await readFile(".upptimerc.yml", "utf8"));
+const prefix = config["status-website"].baseUrl || "";
+const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json" };
+const server = createServer(async (req, res) => {
+  try {
+    const pathname = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
+    if (!pathname.startsWith(`${prefix}/`)) { res.writeHead(404).end(); return; }
+    const relative = pathname.slice(prefix.length + 1) || "index.html";
+    let file = resolve(dir, relative);
+    if (!file.startsWith(dir + sep)) { res.writeHead(404).end(); return; }
+    let body;
+    try { body = await readFile(file); }
+    catch { file = join(dir, "404.html"); body = await readFile(file); }
+    res.writeHead(200, { "content-type": mime[extname(file)] || "application/octet-stream" }).end(body);
+  } catch { res.writeHead(500).end(); }
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch({ headless: true, channel: "chrome" });
+const errors = [];
+let fresh = true;
+let rateLimited = false;
+const hostileComment = '<img src=x onerror="window.statusPageXss=true">[click](javascript:alert(1))';
+let page;
+try {
+  // Browser routing cannot intercept service-worker fetches to the mocked Pages host.
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  await context.route("https://nwplus.github.io/status/**", async (route) => {
+    const target = new URL(route.request().url());
+    const response = await fetch(`${origin}${target.pathname}${target.search}`);
+    await route.fulfill({ status: response.status, contentType: response.headers.get("content-type"), body: Buffer.from(await response.arrayBuffer()) });
+  });
+  page = await context.newPage();
+  await page.clock.install();
+  page.on("pageerror", (error) => errors.push(error.message));
+  await context.route("https://api.github.com/**", async (route) => {
+    const url = new URL(route.request().url());
+    let body = [];
+    if (url.pathname.includes("/actions/workflows/")) {
+      body = { workflow_runs: [{ status: "completed", conclusion: "success", updated_at: new Date(Date.now() - (fresh ? 60_000 : 3_600_000)).toISOString() }] };
+    } else if (rateLimited) {
+      await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ message: "API rate limit exceeded" }) }); return;
+    } else if (url.pathname.endsWith("/issues/1/comments")) {
+      body = [{ id: 123, body: hostileComment, created_at: "2026-12-01T00:00:00Z", user: { login: 'test-user', html_url: 'javascript:alert(1)' }, html_url: 'javascript:alert(1)' }];
+    } else if (url.pathname.endsWith("/issues/1")) {
+      body = { number: 1, title: "Test incident", state: "closed", body: "", created_at: "2026-12-01T00:00:00Z", closed_at: "2026-12-01T00:10:00Z" };
+    }
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await context.route("https://raw.githubusercontent.com/**", async (route) => {
+    assert.match(route.request().url(), /\/nwplus\/status\/main\//);
+    const summary = config.sites.map((site) => ({ ...site, icon: `${origin}${prefix}/nwplus-logo.svg`, status: "up", uptime: "100%", uptimeDay: "100%", uptimeWeek: "100%", time: 120, timeDay: 120, timeWeek: 120 }));
+    const raw = JSON.stringify(summary);
+    const checkedAt = new Date(Date.now() - (fresh ? 60_000 : 3_600_000)).toISOString();
+    const heartbeat = { checkedAt, summarySha256: createHash("sha256").update(raw).digest("hex"), sites: summary.map((site) => ({ ...site, checkedAt })) };
+    await route.fulfill({ contentType: "application/json", body: route.request().url().endsWith("monitoring.json") ? JSON.stringify(heartbeat) : raw });
+  });
+  await page.goto(`${origin}${prefix}/`);
+  await page.waitForLoadState("networkidle");
+  await page.getByText("Monitoring checks completed recently.").waitFor();
+  assert.match(await page.locator("body").evaluate((element) => getComputedStyle(element).fontFamily), /sans-serif/);
+  assert.equal(await page.locator(".live-status article.up").count(), 2);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow at ${width}px`);
+    await page.screenshot({ path: `.build/status-${width}.png`, fullPage: true });
+  }
+  await page.clock.fastForward(21 * 60_000);
+  await page.getByText(/Monitoring updates are delayed/).waitFor();
+  assert.equal(await page.locator(".live-status article.up").count(), 0);
+  await page.goto(`${origin}${prefix}/incident/1`);
+  await page.getByText(hostileComment, { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.statusPageXss), undefined);
+  assert.equal(await page.locator('article img, article a[href^="javascript:"]').count(), 0);
+  rateLimited = true;
+  await page.evaluate(() => localStorage.clear());
+  await page.goto(`${origin}${prefix}/`);
+  await page.getByRole("heading", { name: "Status temporarily unavailable" }).waitFor();
+  assert.equal(await page.locator("input").count(), 0);
+  assert.deepEqual(errors, []);
+  console.log("Browser checks passed: healthy/stale data, escaped incident comments, credential-free rate limits, desktop and mobile.");
+} catch (error) {
+  console.error(JSON.stringify({ errors, url: page?.url(), body: await page?.locator("body").innerText().catch(() => "") }));
+  throw error;
+} finally {
+  await browser.close();
+  await new Promise((resolve) => server.close(resolve));
+}
