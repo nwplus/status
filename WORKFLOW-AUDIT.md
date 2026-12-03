@@ -46,7 +46,7 @@ repository permissions and receives no injected secrets.
       under the eventual `nwplus` organization.
 - [x] Verify real HTTP checks, validated history commits and Pages deployment.
 - [x] Verify default Pages HTTPS and custom-domain build/browser tests before DNS.
-- [ ] Verify custom-domain certificate and enforce HTTPS after propagation.
+- [x] Verify custom-domain certificate and enforce HTTPS after propagation.
 - [ ] Verify incident creation/recovery in an isolated controlled test; do not induce a real outage.
 
 The `setup`, `update-template`, `updates`, `graphs`, `summary`, `response-time`

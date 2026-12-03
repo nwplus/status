@@ -106,6 +106,7 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow at ${width}px`);
     await page.screenshot({ path: `.build/status-${width}.png`, fullPage: true });
   }
+  fresh = false;
   await page.clock.fastForward(21 * 60_000);
   await page.getByText(/Monitoring updates are delayed/).waitFor();
   assert.equal(await page.locator(".live-status article.up").count(), 0);

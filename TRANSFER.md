@@ -12,7 +12,8 @@ Current repository: `nwplus/status`, public. The organization created a new empt
 - [x] Carry the reviewed workflow pins and `WORKFLOW-AUDIT.md` into the new organization.
 - [x] Disable legacy installation/regeneration/update jobs; use the separate locked build.
 - [x] Configure `status.nwplus.io` after Pages is ready: custom root-path mode is tested, CNAME is registered on Pages, and DNS points to `nwplus.github.io`.
-- [ ] Verify domain ownership, HTTPS, certificate provisioning and incident history at the custom domain. The 2026-12-03 Pages reset restarted provisioning; the API currently reports `authorization_pending` and HTTPS remains disabled. GitHub Pages URLs do not receive repository-transfer redirects.
+- [x] Verify domain ownership, HTTPS and certificate provisioning at the custom domain. The 2026-12-03 Pages reset completed; the certificate is approved through 2027-03-03, HTTPS is enforced, and HTTP redirects to HTTPS. GitHub Pages URLs do not receive repository-transfer redirects.
+- [ ] Verify incident history at the custom domain. Keep this separate from certificate verification so a Pages redirect or cache issue cannot be mistaken for monitor-history validation.
 - [ ] Recheck monitor results and incident creation. Keep duplicate Slack alerts disabled while Grafana owns notifications.
 
 Use `nwplus.github.io` as the Pages DNS target once the site is ready. Never leave a dangling custom-domain record. No DNS change is performed by this checklist.

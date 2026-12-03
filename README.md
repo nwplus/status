@@ -8,9 +8,8 @@ GitHub Actions, the locked site build and the two public monitors are active.
 The first real checks returned HTTP 200 for the nwHacks website and hacker portal,
 and the validated freshness record is public. GitHub Pages is deployed and the
 DNS-only custom-domain record is published. The custom-domain binding was
-reset on 2026-12-03 UTC; GitHub currently reports certificate
-`authorization_pending`, so HTTPS enforcement remains disabled until the new
-certificate is ready.
+reset on 2026-12-03 UTC; the certificate is now approved through 2027-03-03,
+HTTPS enforcement is enabled, and HTTP redirects to HTTPS.
 Grafana handles private Slack alerts; this repository has no Slack credentials
 and must not send duplicate alerts.
 
@@ -27,7 +26,8 @@ not portal sign-in or application functionality.
 ## Operation
 
 `Locked Site CI` runs on relevant `main` changes, daily and by manual dispatch.
-The default Pages HTML, CSS and logo were verified over HTTPS before custom DNS.
+The default Pages HTML, CSS and logo were verified over HTTPS before custom DNS;
+the custom domain now serves the same page over enforced HTTPS.
 The monitoring job uses repository variable `UPTIME_ENABLED=true` and a five-minute
 schedule at minutes 1, 6, 11, and so on, avoiding the top-of-hour load window.
 That cron expression is kept in `.upptimerc.yml` and the generated workflow; a
