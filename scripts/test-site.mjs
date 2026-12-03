@@ -142,6 +142,9 @@ try {
   await page.getByText("Monitoring checks completed recently.").waitFor();
   assert.equal(await page.locator(".sparkline").count(), 0);
   historyFixture = "valid";
+  await page.reload();
+  await page.getByText("Monitoring checks completed recently.").waitFor();
+  await page.locator(".sparkline").first().waitFor();
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow at ${width}px`);
@@ -151,6 +154,9 @@ try {
   await page.clock.fastForward(21 * 60_000);
   await page.getByText(/Monitoring updates are delayed/).waitFor();
   assert.equal(await page.locator(".live-status article.up").count(), 0);
+  assert.equal(await page.locator(".live-status article.unknown").count(), 2);
+  assert.equal(await page.locator(".sparkline").count(), 2);
+  assert.equal(await page.locator(".sparkline polyline").count(), 2);
   await page.goto(`${origin}${prefix}/incident/1`);
   await page.getByText(hostileComment, { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.statusPageXss), undefined);

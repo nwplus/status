@@ -138,7 +138,7 @@ await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
         const result = await loadStatus(config);
         sites = result.sites;
         monitorFresh = result.fresh;
-        if (monitorFresh) loadResponseHistory();
+        loadResponseHistory();
       } catch { monitorFresh = false; }
       loading = false;
       if (form) form.classList.remove("changed");
