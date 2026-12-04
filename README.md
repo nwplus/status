@@ -36,10 +36,12 @@ the custom domain now serves the same page over enforced HTTPS.
 The external publisher is intended to run every five minutes from Cloudflare
 Cron, avoiding GitHub's unreliable scheduled-event path. It fails closed when
 Grafana data is missing or stale and writes one atomic Git commit containing the
-summary, history, response-time points and freshness record. Deployment requires
-a scoped GitHub App, Grafana metrics token and Cloudflare Worker secrets; no
-credentials belong in this repository. Linux export and Chrome tests pass in
-both default Pages and custom-domain modes.
+summary, history, response-time points, structured availability history and
+freshness record. Deployment requires a scoped GitHub App, a Grafana metrics
+token and two Cloudflare Worker secrets; no credentials belong in this
+repository. Do not remove the old GitHub writer until two real Cloudflare Cron
+publications and Pages builds have been verified. Linux export and Chrome tests
+pass in both default Pages and custom-domain modes.
 Legacy template, dependency-update, graph-image and unlocked site jobs are
 disabled. Upstream regeneration must not replace these controls.
 

@@ -11,7 +11,7 @@ import { isSummaryFresh } from "./monitor-data.mjs";
 const now = Date.parse("2026-12-02T18:00:00Z");
 const config = { sites: [{ slug: "site-a", url: "https://example.com" }, { slug: "site-b", url: "https://example.org" }] };
 const raw = JSON.stringify(config.sites.map((site) => ({ ...site, status: "up" })));
-const heartbeat = () => ({ checkedAt: new Date(now).toISOString(), summarySha256: createHash("sha256").update(raw).digest("hex"), sites: config.sites.map((site) => ({ ...site, status: "up", checkedAt: new Date(now).toISOString() })) });
+const heartbeat = () => ({ publisher: "grafana-cloud-status-publisher/v1", publisherVersion: 1, publisherWindowKey: 42, checkedAt: new Date(now).toISOString(), summarySha256: createHash("sha256").update(raw).digest("hex"), sites: config.sites.map((site) => ({ ...site, status: "up", checkedAt: new Date(now).toISOString() })) });
 
 test("freshness requires matching data for every configured target", async () => {
   assert.equal(await isSummaryFresh(config, raw, heartbeat(), now), true);
@@ -24,6 +24,17 @@ test("stale, future and changed summaries fail closed", async () => {
   assert.equal(await isSummaryFresh(config, raw, heartbeat(), now + 21 * 60_000), false);
   assert.equal(await isSummaryFresh(config, raw, heartbeat(), now - 60_000), false);
   assert.equal(await isSummaryFresh(config, raw + " ", heartbeat(), now), false);
+});
+test("freshness rejects legacy or non-Grafana publishers", async () => {
+  const legacy = heartbeat();
+  delete legacy.publisher;
+  assert.equal(await isSummaryFresh(config, raw, legacy, now), false);
+  const wrong = heartbeat();
+  wrong.publisher = "github-actions";
+  assert.equal(await isSummaryFresh(config, raw, wrong, now), false);
+  const missingWindow = heartbeat();
+  delete missingWindow.publisherWindowKey;
+  assert.equal(await isSummaryFresh(config, raw, missingWindow, now), false);
 });
 test("validation rejects a successful action that left one target's old data", async () => {
   const dir = await mkdtemp(join(tmpdir(), "nwplus-monitor-test-"));

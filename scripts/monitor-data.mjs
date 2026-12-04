@@ -1,4 +1,7 @@
+export const MONITOR_PUBLISHER = "grafana-cloud-status-publisher/v1";
+
 export async function isSummaryFresh(config, summaryText, heartbeat, now = Date.now()) {
+  if (heartbeat?.publisher !== MONITOR_PUBLISHER || heartbeat.publisherVersion !== 1 || !Number.isInteger(heartbeat.publisherWindowKey)) return false;
   const age = now - Date.parse(heartbeat?.checkedAt);
   if (!Number.isFinite(age) || age < 0 || age >= 20 * 60 * 1000) return false;
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(summaryText));
@@ -30,5 +33,9 @@ export async function loadStatus(config) {
     const response = await fetch(`${base}/monitoring.json`, { cache: "no-store" });
     if (response.ok) fresh = await isSummaryFresh(config, summaryText, await response.json());
   } catch { /* A missing or invalid heartbeat leaves the last recorded values unknown. */ }
-  return { sites, fresh };
+  const completeSites = config.sites.map((configuredSite) => {
+    const current = sites.find((site) => site.slug === configuredSite.slug);
+    return current || { ...configuredSite, status: "unknown", code: 0 };
+  });
+  return { sites: completeSites, fresh };
 }

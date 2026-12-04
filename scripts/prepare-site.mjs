@@ -17,19 +17,37 @@ function statusFromMessage(message) {
   return null;
 }
 
-const availabilityHistory = Object.fromEntries(rootConfig.sites.map((configuredSite) => {
-  const log = execFileSync("git", ["log", "--format=%s%x09%cI", "--", "history/" + configuredSite.slug + ".yml"], { encoding: "utf8" });
-  const values = log.split(/\r?\n/)
-    .map((entry) => {
-      const [message, checkedAt] = entry.split("\t");
-      const status = statusFromMessage(message);
-      return status ? { status, checkedAt } : null;
-    })
-    .filter(Boolean)
-    .reverse()
-    .slice(-28);
-  return [configuredSite.slug, values];
-}));
+function availabilityHistoryFromGit() {
+  return Object.fromEntries(rootConfig.sites.map((configuredSite) => {
+    const log = execFileSync("git", ["log", "--format=%s%x09%cI", "--", "history/" + configuredSite.slug + ".yml"], { encoding: "utf8" });
+    const values = log.split(/\r?\n/)
+      .map((entry) => {
+        const [message, checkedAt] = entry.split("\t");
+        const status = statusFromMessage(message);
+        return status ? { status, checkedAt } : null;
+      })
+      .filter(Boolean)
+      .reverse()
+      .slice(-28);
+    return [configuredSite.slug, values];
+  }));
+}
+
+function validAvailabilityHistory(value) {
+  return rootConfig.sites.every((configuredSite) => Array.isArray(value?.[configuredSite.slug]) && value[configuredSite.slug].every((point) =>
+    point && ["up", "down", "degraded", "unknown"].includes(point.status) && Number.isFinite(Date.parse(point.checkedAt || ""))));
+}
+
+async function loadAvailabilityHistory() {
+  try {
+    const raw = await readFile(join(root, "history/monitoring.json"), "utf8");
+    const parsed = JSON.parse(raw);
+    if (validAvailabilityHistory(parsed.availabilityHistory)) {
+      return Object.fromEntries(rootConfig.sites.map((configuredSite) => [configuredSite.slug, parsed.availabilityHistory[configuredSite.slug].slice(-28)]));
+    }
+  } catch { /* An older bootstrap has no structured history; use its Git history. */ }
+  return availabilityHistoryFromGit();
+}
 
 function responseTimeFromMessage(message) {
   const start = message.indexOf(" in ");
@@ -68,6 +86,7 @@ async function loadResponseHistory() {
   }));
 }
 
+const availabilityHistory = await loadAvailabilityHistory();
 const responseHistory = await loadResponseHistory();
 
 async function replaceOnce(path, before, after) {
@@ -589,6 +608,7 @@ await replaceOnce("src/components/Summary.svelte", `      <span class={\`tag \${
       </span>`, `      <span class={\`tag \${monitorFresh ? summary.status : "unknown"}\`}>
         {monitorFresh ? summary.status : "unknown"}
       </span>`);
+await replaceOnce("src/components/Summary.svelte", "      <dd>{summary.time}{config.i18n.ms}</dd>", "      <dd>{summary.time === null ? \"Unknown\" : summary.time + config.i18n.ms}</dd>");
 await replaceOnce("src/routes/history/[number].svelte", '  import Graph from "../../components/Graph.svelte";\n', '  import Graph from "../../components/Graph.svelte";\n  import AvailabilityHistory from "../../components/AvailabilityHistory.svelte";\n');
 await replaceOnce("src/routes/history/[number].svelte", "<Summary {slug} />\n", "<Summary {slug} />\n<AvailabilityHistory {slug} />\n");
 // Background PNG generation is excluded; compact availability points are exported for the cards.
