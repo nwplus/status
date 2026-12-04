@@ -121,6 +121,96 @@ for (const file of ["LiveStatus.svelte", "Summary.svelte"]) {
   await writeFile(path, source.replaceAll("/master/", "/main/"));
 }
 await copyFile(join(root, "scripts/monitor-data.mjs"), join(site, "src/utils/monitor-data.mjs"));
+await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<script>
+  import Loading from "../components/Loading.svelte";
+  import { onMount } from "svelte";
+  import config from "../data/config.json";
+
+  export let slug;
+  let loading = true;
+  let checks = [];
+  let siteName = slug;
+
+  function checkLabel(check, index) {
+    const parsed = Date.parse(check.checkedAt || "");
+    const checkedAt = Number.isFinite(parsed)
+      ? new Date(parsed).toISOString().slice(0, 16).replace("T", " ") + " UTC"
+      : "check " + (index + 1);
+    return checkedAt + ": " + check.status;
+  }
+
+  function historyLabel() {
+    return siteName + " uptime history, oldest to newest: " + checks.map(checkLabel).join(", ");
+  }
+
+  onMount(async () => {
+    const site = config.sites.find((candidate) => candidate.slug === slug);
+    if (site) siteName = site.name;
+    try {
+      const response = await fetch(config.path + "/status-history.json", { cache: "no-store" });
+      if (!response.ok) throw new Error("Uptime history unavailable");
+      const data = await response.json();
+      checks = Array.isArray(data[slug])
+        ? data[slug]
+          .map((check) => typeof check === "string" ? { status: check } : check)
+          .filter((check) => check && ["up", "degraded", "down", "unknown"].includes(check.status) && (!check.checkedAt || Number.isFinite(Date.parse(check.checkedAt))))
+        : [];
+    } catch {
+      checks = [];
+    }
+    loading = false;
+  });
+</script>
+
+<style>
+  .availability-link {
+    display: block;
+    margin: 1rem 0 0.15rem;
+  }
+  .availability-bar {
+    display: flex;
+    gap: 2px;
+    height: 0.7rem;
+    width: 100%;
+  }
+  .availability-segment {
+    background: var(--availability-unknown-color);
+    border-radius: 2px;
+    flex: 1 1 0;
+    min-width: 2px;
+  }
+  .availability-segment.up { background: var(--availability-up-color); }
+  .availability-segment.down { background: var(--availability-down-color); }
+  .availability-segment.degraded { background: var(--availability-degraded-color); }
+  .availability-segment.unknown { background: var(--availability-unknown-color); }
+  .availability-scale {
+    color: inherit;
+    display: flex;
+    font-size: 0.75rem;
+    justify-content: space-between;
+    margin-top: 0.35rem;
+    opacity: 0.72;
+  }
+</style>
+
+<section class="uptime-history">
+  {#if loading}
+    <Loading />
+  {:else if checks.length}
+    <h2>Uptime history</h2>
+    <div class="availability-link" role="img" aria-label={historyLabel()}>
+      <span class="availability-bar" aria-hidden="true">
+        {#each checks as check}
+          <span class={"availability-segment " + check.status} title={check.status}></span>
+        {/each}
+      </span>
+      <span class="availability-scale" aria-hidden="true"><span>Older</span><span>Recent</span></span>
+    </div>
+  {:else}
+    <p role="status">Uptime history unavailable.</p>
+  {/if}
+</section>
+`);
 await replaceOnce("src/components/LiveStatus.svelte", '  import { createOctokit, handleError } from "../utils/createOctokit";', "");
 await replaceOnce("src/components/LiveStatus.svelte", '  let loading = true;', '  let loading = true;\n  let monitorFresh = false;\n  import { loadStatus } from "../utils/monitor-data.mjs";');
 await replaceOnce("src/components/LiveStatus.svelte", `  const octokit = createOctokit();
@@ -468,6 +558,39 @@ await replaceOnce("src/components/Nav.svelte", `  .container {
     outline-offset: 2px;
   }`);
 await replaceOnce("src/routes/_layout.svelte", '  <link rel="stylesheet" href={`${config.path}/global.css`} />', '  <link rel="stylesheet" href={`${config.path}/global.css`} />\n  <link rel="stylesheet" href={`${config.path}/theme-toggle.css`} />');
+await replaceOnce("src/components/Summary.svelte", '  import { handleError } from "../utils/createOctokit";', '  import { loadStatus } from "../utils/monitor-data.mjs";');
+await replaceOnce("src/components/Summary.svelte", "  let summary = null;", "  let summary = null;\n  let monitorFresh = false;");
+await replaceOnce("src/components/Summary.svelte", `  onMount(async () => {
+    try {
+      const res = await fetch(\`\${userContentBaseUrl}/\${owner}/\${repo}/main/history/summary.json\`);
+      summary = (await res.json()).find((item) => item.slug === slug);
+    } catch (error) {
+      handleError(error);
+    }
+    loading = false;
+  });`, `  onMount(() => {
+    async function refresh() {
+      try {
+        const result = await loadStatus(config);
+        summary = result.sites.find((site) => site.slug === slug);
+        monitorFresh = result.fresh;
+      } catch {
+        summary = null;
+        monitorFresh = false;
+      }
+      loading = false;
+    }
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    return () => clearInterval(timer);
+  });`);
+await replaceOnce("src/components/Summary.svelte", `      <span class={\`tag \${summary.status}\`}>
+        {summary.status === 'up' ? config.i18n.up : config.i18n.down}
+      </span>`, `      <span class={\`tag \${monitorFresh ? summary.status : "unknown"}\`}>
+        {monitorFresh ? summary.status : "unknown"}
+      </span>`);
+await replaceOnce("src/routes/history/[number].svelte", '  import Graph from "../../components/Graph.svelte";\n', '  import Graph from "../../components/Graph.svelte";\n  import AvailabilityHistory from "../../components/AvailabilityHistory.svelte";\n');
+await replaceOnce("src/routes/history/[number].svelte", "<Summary {slug} />\n", "<Summary {slug} />\n<AvailabilityHistory {slug} />\n");
 // Background PNG generation is excluded; compact availability points are exported for the cards.
 const livePath = join(site, "src/components/LiveStatus.svelte");
 const liveSource = await readFile(livePath, "utf8");
