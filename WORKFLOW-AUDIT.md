@@ -38,7 +38,10 @@ All imported workflow secret contexts are empty objects, and stored credential
 fallbacks are removed. The locked site build receives no injected credentials;
 only its separate deployment job gets the repository-scoped Pages token. Monitor
 refresh credentials belong to the external publisher and never enter GitHub
-Actions or the public status repository.
+Actions or the public status repository. The publisher binds the summary and
+the exact response/availability history payloads by SHA-256; the locked build
+publishes a matching static manifest, and the page checks those hashes and the
+configured job/probe topology before showing fresh data.
 
 - [x] Run `node scripts/check-workflows.mjs` and review its output locally and in Linux CI.
 - [ ] Recheck each pinned commit, action source, runtime, dependencies,

@@ -13,6 +13,10 @@ const statusHistory = JSON.parse(await readFile(join(dir, "status-history.json")
 const responseHistory = JSON.parse(await readFile(join(dir, "response-times.json"), "utf8"));
 const monitoringHistory = JSON.parse(await readFile("history/monitoring.json", "utf8")).availabilityHistory;
 assert.deepEqual(statusHistory, monitoringHistory);
+const availabilityHistoryText = JSON.stringify(statusHistory);
+const responseHistoryText = JSON.stringify(responseHistory);
+const availabilityHistorySha256 = createHash("sha256").update(availabilityHistoryText).digest("hex");
+const responseHistorySha256 = createHash("sha256").update(responseHistoryText).digest("hex");
 const prefix = config["status-website"].baseUrl || "";
 const publicSite = config["status-website"].cname
   ? `https://${config["status-website"].cname}${prefix}`
@@ -56,6 +60,19 @@ try {
       const body = historyFixture === "partial" ? JSON.stringify({ [config.sites[0].slug]: [120] }) : "{";
       await route.fulfill({ status: 200, contentType: "application/json", body }); return;
     }
+    if (target.pathname.endsWith("/monitoring.json")) {
+      const allSummary = config.sites.map((site) => ({ ...site, icon: `${origin}${prefix}/nwplus-logo.svg`, status: "up", uptime: "100%", uptimeDay: "100%", uptimeWeek: "100%", time: 120, timeDay: 120, timeWeek: 120 }));
+      const summary = historyFixture === "partial" ? allSummary.slice(0, 1) : allSummary;
+      const body = {
+        publisher: "grafana-cloud-status-publisher/v1",
+        publisherVersion: 1,
+        publisherWindowKey: 42,
+        summarySha256: createHash("sha256").update(JSON.stringify(summary)).digest("hex"),
+        responseHistorySha256,
+        availabilityHistorySha256,
+      };
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) }); return;
+    }
     const response = await fetch(`${origin}${target.pathname}${target.search}`);
     await route.fulfill({ status: response.status, contentType: response.headers.get("content-type"), body: Buffer.from(await response.arrayBuffer()) });
   });
@@ -78,7 +95,8 @@ try {
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
   });
   await context.route("https://raw.githubusercontent.com/**", async (route) => {
-    assert.match(route.request().url(), /\/nwplus\/status\/main\//);
+    const url = new URL(route.request().url());
+    assert.match(url.toString(), /\/nwplus\/status\/main\//);
     if (missingSummary && route.request().url().endsWith("summary.json")) {
       await route.fulfill({ status: 404, body: "Not found" }); return;
     }
@@ -86,7 +104,20 @@ try {
     const summary = historyFixture === "partial" ? allSummary.slice(0, 1) : allSummary;
     const raw = JSON.stringify(summary);
     const checkedAt = new Date(fixtureNow - (fresh ? 60_000 : 3_600_000)).toISOString();
-    const heartbeat = { publisher: "grafana-cloud-status-publisher/v1", publisherVersion: 1, publisherWindowKey: 42, checkedAt, summarySha256: createHash("sha256").update(raw).digest("hex"), sites: summary.map((site) => ({ ...site, checkedAt })) };
+    const heartbeat = {
+      publisher: "grafana-cloud-status-publisher/v1",
+      publisherVersion: 1,
+      publisherWindowKey: 42,
+      checkedAt,
+      summarySha256: createHash("sha256").update(raw).digest("hex"),
+      responseHistorySha256,
+      availabilityHistorySha256,
+      sites: summary.map((site) => ({
+        ...site,
+        ...config.monitoring.sites.find((entry) => entry.slug === site.slug),
+        checkedAt,
+      })),
+    };
     await route.fulfill({ contentType: "application/json", body: route.request().url().endsWith("monitoring.json") ? JSON.stringify(heartbeat) : raw });
   });
   await page.goto(`${origin}${prefix}/`);
@@ -189,7 +220,7 @@ try {
   await page.getByText("Monitoring updates are delayed. Current availability is unknown; values below are last recorded.").waitFor();
   historyFixture = "malformed";
   await page.reload();
-  await page.getByText("Monitoring checks completed recently.").waitFor();
+  await page.getByText("Monitoring updates are delayed. Current availability is unknown; values below are last recorded.").waitFor();
   assert.equal(await page.locator(".availability-bar").count(), 0);
   assert.equal(await page.locator(".sparkline").count(), 0);
   historyFixture = "valid";

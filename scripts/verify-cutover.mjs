@@ -32,30 +32,56 @@ async function sha256Hex(value) {
 
 async function configuredSites(path = ".upptimerc.yml") {
   const config = JSON.parse(await readFile(path, "utf8"));
-  if (!Array.isArray(config.sites) || config.sites.length === 0) throw new Error("Status config has no sites");
-  return config.sites.map(({ slug, url }) => ({ slug, url }));
+  if (!Array.isArray(config.sites) || config.sites.length === 0 || !Array.isArray(config.monitoring?.sites) ||
+      config.monitoring.sites.length !== config.sites.length) throw new Error("Status config has no complete monitoring topology");
+  const topology = new Map();
+  for (const entry of config.monitoring.sites) {
+    if (!entry || typeof entry.slug !== "string" || typeof entry.job !== "string" || !entry.job ||
+        !Array.isArray(entry.probes) || entry.probes.length === 0 || entry.probes.some((probe) => typeof probe !== "string" || !probe) ||
+        new Set(entry.probes).size !== entry.probes.length || topology.has(entry.slug)) throw new Error("Status config has invalid monitoring topology");
+    topology.set(entry.slug, { job: entry.job, probes: [...entry.probes].sort() });
+  }
+  if (topology.size !== config.sites.length || config.sites.some((site) => !topology.has(site.slug))) throw new Error("Status config has incomplete monitoring topology");
+  return config.sites.map(({ slug, url }) => ({ slug, url, ...topology.get(slug) }));
 }
 
-function validateMonitoring(record, summary, summarySha256, responseHistory, expectedSites, now) {
+function sameProbeSet(actual, expected) {
+  return Array.isArray(actual) && actual.length === expected.length && [...actual].sort().every((probe, index) => probe === expected[index]);
+}
+
+function validHash(value) {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+
+async function validateMonitoring(record, summary, summarySha256, responseHistory, expectedSites, now) {
   if (record?.publisher !== PUBLISHER || record.publisherVersion !== 1 ||
       !Number.isInteger(record.publisherWindowKey) || !Number.isFinite(Date.parse(record.checkedAt || "")) ||
-      !/^[0-9a-f]{64}$/.test(record.summarySha256 || "") || record.summarySha256 !== summarySha256 ||
+      !validHash(record.summarySha256) || record.summarySha256 !== summarySha256 ||
+      !validHash(record.responseHistorySha256) || !validHash(record.availabilityHistorySha256) ||
       !Array.isArray(summary) || summary.length !== expectedSites.length || !Array.isArray(record.sites) ||
       record.sites.length !== expectedSites.length || !responseHistory || typeof responseHistory !== "object" ||
-      Array.isArray(responseHistory)) return false;
+      Array.isArray(responseHistory) || !record.availabilityHistory || typeof record.availabilityHistory !== "object" ||
+      Array.isArray(record.availabilityHistory) ||
+      record.responseHistorySha256 !== await sha256Hex(JSON.stringify(responseHistory)) ||
+      record.availabilityHistorySha256 !== await sha256Hex(JSON.stringify(record.availabilityHistory))) return false;
+  const recordTime = Date.parse(record.checkedAt);
   const summaryBySlug = new Map(summary.map((site) => [site?.slug, site]));
   const recordBySlug = new Map(record.sites.map((site) => [site?.slug, site]));
+  const availabilityBySlug = new Map(Object.entries(record.availabilityHistory));
   if (summaryBySlug.size !== expectedSites.length || recordBySlug.size !== expectedSites.length ||
-      Object.keys(responseHistory).length !== expectedSites.length) return false;
+      Object.keys(responseHistory).length !== expectedSites.length || availabilityBySlug.size !== expectedSites.length ||
+      expectedSites.some((expected) => !Object.hasOwn(responseHistory, expected.slug) || !availabilityBySlug.has(expected.slug))) return false;
   return expectedSites.every((expected) => {
     const entry = summaryBySlug.get(expected.slug);
     const check = recordBySlug.get(expected.slug);
     const values = responseHistory[expected.slug];
+    const availability = availabilityBySlug.get(expected.slug);
     if (!entry || entry.url !== expected.url || !["up", "down", "degraded"].includes(entry.status) ||
-        !check || check.url !== expected.url || check.status !== entry.status || typeof check.job !== "string" ||
-        !Array.isArray(check.probes) || check.probes.length === 0 || !Array.isArray(values) || values.length === 0 ||
-        values.some((value) => !Number.isFinite(value))) return false;
-    const recordTime = Date.parse(record.checkedAt);
+        !check || check.url !== expected.url || check.status !== entry.status || check.job !== expected.job ||
+        !sameProbeSet(check.probes, expected.probes) || !Array.isArray(values) || values.length === 0 ||
+        values.some((value) => !Number.isFinite(value) || value < 0) || !Array.isArray(availability) || availability.length === 0 ||
+        availability.some((point) => !point || !["up", "down", "degraded", "unknown"].includes(point.status) ||
+          !Number.isFinite(Date.parse(point.checkedAt || "")) || Date.parse(point.checkedAt) > recordTime)) return false;
     const checkTime = Date.parse(check.checkedAt || "");
     return Number.isFinite(checkTime) && checkTime <= recordTime && recordTime <= now &&
       now - recordTime < 20 * 60 * 1000 && checkTime <= now && now - checkTime < 20 * 60 * 1000;
@@ -90,7 +116,7 @@ export async function verifyCutover({
     try { summary = JSON.parse(summaryText); } catch { continue; }
     const monitoring = await requestJson(`${RAW_ORIGIN}/${repository}/${sha}/history/monitoring.json`, fetchImpl);
     const responseHistory = await requestJson(`${RAW_ORIGIN}/${repository}/${sha}/history/response-times.json`, fetchImpl);
-    if (!validateMonitoring(monitoring, summary, await sha256Hex(summaryText), responseHistory, expectedSites, now)) continue;
+    if (!await validateMonitoring(monitoring, summary, await sha256Hex(summaryText), responseHistory, expectedSites, now)) continue;
     candidates.push({
       sha,
       checkedAt: Date.parse(monitoring.checkedAt),

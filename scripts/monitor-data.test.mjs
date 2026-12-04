@@ -9,33 +9,104 @@ import { fileURLToPath } from "node:url";
 import { isSummaryFresh } from "./monitor-data.mjs";
 
 const now = Date.parse("2026-12-02T18:00:00Z");
-const config = { sites: [{ slug: "site-a", url: "https://example.com" }, { slug: "site-b", url: "https://example.org" }] };
+const config = {
+  sites: [{ slug: "site-a", url: "https://example.com" }, { slug: "site-b", url: "https://example.org" }],
+  monitoring: {
+    sites: [
+      { slug: "site-a", job: "job-a", probes: ["montreal"] },
+      { slug: "site-b", job: "job-b", probes: ["montreal"] },
+    ],
+  },
+  owner: "nwplus",
+  repo: "status",
+  "status-website": { cname: "status.example.com" },
+};
 const raw = JSON.stringify(config.sites.map((site) => ({ ...site, status: "up" })));
-const heartbeat = () => ({ publisher: "grafana-cloud-status-publisher/v1", publisherVersion: 1, publisherWindowKey: 42, checkedAt: new Date(now).toISOString(), summarySha256: createHash("sha256").update(raw).digest("hex"), sites: config.sites.map((site) => ({ ...site, status: "up", checkedAt: new Date(now).toISOString() })) });
+const availabilityHistory = {
+  "site-a": [{ status: "up", checkedAt: new Date(now).toISOString() }],
+  "site-b": [{ status: "up", checkedAt: new Date(now).toISOString() }],
+};
+const responseHistory = { "site-a": [120], "site-b": [130] };
+const hash = (value) => createHash("sha256").update(value).digest("hex");
+const availabilityHistoryText = JSON.stringify(availabilityHistory);
+const responseHistoryText = JSON.stringify(responseHistory);
+const heartbeat = () => ({
+  publisher: "grafana-cloud-status-publisher/v1",
+  publisherVersion: 1,
+  publisherWindowKey: 42,
+  checkedAt: new Date(now).toISOString(),
+  summarySha256: hash(raw),
+  responseHistorySha256: hash(responseHistoryText),
+  availabilityHistorySha256: hash(availabilityHistoryText),
+  sites: config.sites.map((site) => ({
+    ...site,
+    ...config.monitoring.sites.find((entry) => entry.slug === site.slug),
+    status: "up",
+    checkedAt: new Date(now).toISOString(),
+  })),
+});
+const artifacts = () => ({
+  manifest: {
+    publisher: "grafana-cloud-status-publisher/v1",
+    publisherVersion: 1,
+    publisherWindowKey: 42,
+    summarySha256: hash(raw),
+    responseHistorySha256: hash(responseHistoryText),
+    availabilityHistorySha256: hash(availabilityHistoryText),
+  },
+  availabilityHistoryText,
+  responseHistoryText,
+});
 
-test("freshness requires matching data for every configured target", async () => {
-  assert.equal(await isSummaryFresh(config, raw, heartbeat(), now), true);
+test("freshness requires matching data, topology and static history for every target", async () => {
+  assert.equal(await isSummaryFresh(config, raw, heartbeat(), artifacts(), now), true);
   const partial = heartbeat(); partial.sites.pop();
-  assert.equal(await isSummaryFresh(config, raw, partial, now), false);
+  assert.equal(await isSummaryFresh(config, raw, partial, artifacts(), now), false);
   const mismatched = heartbeat(); mismatched.sites[0].status = "down";
-  assert.equal(await isSummaryFresh(config, raw, mismatched, now), false);
+  assert.equal(await isSummaryFresh(config, raw, mismatched, artifacts(), now), false);
+  const wrongJob = heartbeat(); wrongJob.sites[0].job = "other-job";
+  assert.equal(await isSummaryFresh(config, raw, wrongJob, artifacts(), now), false);
+  const wrongProbe = heartbeat(); wrongProbe.sites[0].probes = ["vancouver"];
+  assert.equal(await isSummaryFresh(config, raw, wrongProbe, artifacts(), now), false);
 });
+
 test("stale, future and changed summaries fail closed", async () => {
-  assert.equal(await isSummaryFresh(config, raw, heartbeat(), now + 21 * 60_000), false);
-  assert.equal(await isSummaryFresh(config, raw, heartbeat(), now - 60_000), false);
-  assert.equal(await isSummaryFresh(config, raw + " ", heartbeat(), now), false);
+  assert.equal(await isSummaryFresh(config, raw, heartbeat(), artifacts(), now + 21 * 60_000), false);
+  assert.equal(await isSummaryFresh(config, raw, heartbeat(), artifacts(), now - 60_000), false);
+  assert.equal(await isSummaryFresh(config, raw + " ", heartbeat(), artifacts(), now), false);
 });
+
+test("freshness rejects impossible check ordering and mismatched page history", async () => {
+  const futureCheck = heartbeat();
+  futureCheck.sites[0].checkedAt = new Date(now + 1_000).toISOString();
+  assert.equal(await isSummaryFresh(config, raw, futureCheck, artifacts(), now), false);
+  const staleGraphs = artifacts();
+  staleGraphs.responseHistoryText = JSON.stringify({ "site-a": [999], "site-b": [130] });
+  assert.equal(await isSummaryFresh(config, raw, heartbeat(), staleGraphs, now), false);
+  const futureHistory = artifacts();
+  const futureAvailability = { ...availabilityHistory, "site-a": [{ status: "up", checkedAt: new Date(now + 1_000).toISOString() }] };
+  futureHistory.availabilityHistoryText = JSON.stringify(futureAvailability);
+  futureHistory.manifest.availabilityHistorySha256 = hash(futureHistory.availabilityHistoryText);
+  const futureHeartbeat = heartbeat();
+  futureHeartbeat.availabilityHistorySha256 = futureHistory.manifest.availabilityHistorySha256;
+  assert.equal(await isSummaryFresh(config, raw, futureHeartbeat, futureHistory, now), false);
+  const wrongManifest = artifacts();
+  wrongManifest.manifest.publisherWindowKey = 41;
+  assert.equal(await isSummaryFresh(config, raw, heartbeat(), wrongManifest, now), false);
+});
+
 test("freshness rejects legacy or non-Grafana publishers", async () => {
   const legacy = heartbeat();
   delete legacy.publisher;
-  assert.equal(await isSummaryFresh(config, raw, legacy, now), false);
+  assert.equal(await isSummaryFresh(config, raw, legacy, artifacts(), now), false);
   const wrong = heartbeat();
   wrong.publisher = "github-actions";
-  assert.equal(await isSummaryFresh(config, raw, wrong, now), false);
+  assert.equal(await isSummaryFresh(config, raw, wrong, artifacts(), now), false);
   const missingWindow = heartbeat();
   delete missingWindow.publisherWindowKey;
-  assert.equal(await isSummaryFresh(config, raw, missingWindow, now), false);
+  assert.equal(await isSummaryFresh(config, raw, missingWindow, artifacts(), now), false);
 });
+
 test("validation rejects a successful action that left one target's old data", async () => {
   const dir = await mkdtemp(join(tmpdir(), "nwplus-monitor-test-"));
   await mkdir(join(dir, "history"));

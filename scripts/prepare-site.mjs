@@ -1,5 +1,6 @@
 import { cp, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 
 export const siteCommit = "7a5549f935bf73be827fe42b9bfe3bd61101ebbb";
@@ -88,6 +89,42 @@ async function loadResponseHistory() {
 
 const availabilityHistory = await loadAvailabilityHistory();
 const responseHistory = await loadResponseHistory();
+
+function sha256Hex(value) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function validHash(value) {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+
+async function loadMonitoringManifest() {
+  try {
+    const record = JSON.parse(await readFile(join(root, "history/monitoring.json"), "utf8"));
+    if (record?.publisher !== "grafana-cloud-status-publisher/v1" || record.publisherVersion !== 1 ||
+        !Number.isInteger(record.publisherWindowKey) || !validHash(record.summarySha256) ||
+        !validHash(record.responseHistorySha256) || !validHash(record.availabilityHistorySha256)) return {};
+    const summaryText = await readFile(join(root, "history/summary.json"), "utf8");
+    if (sha256Hex(summaryText) !== record.summarySha256 ||
+        sha256Hex(JSON.stringify(responseHistory)) !== record.responseHistorySha256 ||
+        sha256Hex(JSON.stringify(availabilityHistory)) !== record.availabilityHistorySha256) {
+      throw new Error("Monitoring publication hashes do not match the generated history files");
+    }
+    return {
+      publisher: record.publisher,
+      publisherVersion: record.publisherVersion,
+      publisherWindowKey: record.publisherWindowKey,
+      summarySha256: record.summarySha256,
+      responseHistorySha256: record.responseHistorySha256,
+      availabilityHistorySha256: record.availabilityHistorySha256,
+    };
+  } catch (error) {
+    if (error.message === "Monitoring publication hashes do not match the generated history files") throw error;
+    return {};
+  }
+}
+
+const monitoringManifest = await loadMonitoringManifest();
 
 async function replaceOnce(path, before, after) {
   const target = join(site, path);
@@ -681,6 +718,7 @@ await cp(join(root, "assets"), join(site, "assets"), { recursive: true });
 await cp(join(root, "assets"), join(site, "static"), { recursive: true });
 await writeFile(join(site, "static/status-history.json"), JSON.stringify(availabilityHistory));
 await writeFile(join(site, "static/response-times.json"), JSON.stringify(responseHistory));
+await writeFile(join(site, "static/monitoring.json"), JSON.stringify(monitoringManifest));
 for (const file of ["package.json", "package-lock.json", ".npmrc"]) {
   await copyFile(join(root, "locked-build/site", file), join(site, file));
 }

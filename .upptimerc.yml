@@ -31,6 +31,24 @@
                                               ]
                   }
               ],
+    "monitoring":  {
+                       "sites":  [
+                                     {
+                                         "slug": "hackathon-website",
+                                         "job": "nwplus-nwhacks-website",
+                                         "probes":  [
+                                                        "montreal"
+                                                    ]
+                                     },
+                                     {
+                                         "slug": "hacker-portal",
+                                         "job": "nwplus-portal",
+                                         "probes":  [
+                                                        "montreal"
+                                                    ]
+                                     }
+                                 ]
+                   },
     "status-website":  {
                            "name":  "nwPlus status",
                            "logoUrl": "nwplus-logo.svg",

@@ -51,9 +51,13 @@ Legacy template, dependency-update, graph-image and unlocked site jobs are
 disabled. Upstream regeneration must not replace these controls.
 
 Each publisher run refreshes every target, regenerates the Upptime summary, and
-validates timestamps and status consistency before publishing a hash-bound
-freshness record. The page refreshes every minute and shows unknown availability
-after twenty minutes without matching, validated data. Incident comments are
+validates timestamps, the configured Grafana job/probe topology and status
+consistency before publishing a hash-bound freshness record. The record also
+hashes the exact response-time and availability JSON used by the locked Pages
+build; the build publishes those hashes in `monitoring.json`, and the page only
+marks data fresh when the static histories match the same Worker publication.
+The page refreshes every minute and shows unknown availability after twenty
+minutes without matching, validated data. Incident comments are
 escaped text. The public page never accepts GitHub credentials. Each live-status
 card shows a response-time sparkline and a compact availability history bar,
 both linked to its full history; the navigation toggle switches between light
