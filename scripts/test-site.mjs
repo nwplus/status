@@ -10,6 +10,7 @@ const { chromium } = require("playwright");
 const dir = resolve(".build/status-page/__sapper__/export");
 const config = JSON.parse(await readFile(".upptimerc.yml", "utf8"));
 const statusHistory = JSON.parse(await readFile(join(dir, "status-history.json"), "utf8"));
+const responseHistory = JSON.parse(await readFile(join(dir, "response-times.json"), "utf8"));
 const prefix = config["status-website"].baseUrl || "";
 const publicSite = config["status-website"].cname
   ? `https://${config["status-website"].cname}${prefix}`
@@ -46,6 +47,10 @@ try {
     const target = new URL(route.request().url());
     if (target.pathname.endsWith("/status-history.json") && historyFixture !== "valid") {
       const body = historyFixture === "partial" ? JSON.stringify({ [config.sites[0].slug]: [{ status: "up" }] }) : "{";
+      await route.fulfill({ status: 200, contentType: "application/json", body }); return;
+    }
+    if (target.pathname.endsWith("/response-times.json") && historyFixture !== "valid") {
+      const body = historyFixture === "partial" ? JSON.stringify({ [config.sites[0].slug]: [120] }) : "{";
       await route.fulfill({ status: 200, contentType: "application/json", body }); return;
     }
     const response = await fetch(`${origin}${target.pathname}${target.search}`);
@@ -89,16 +94,23 @@ try {
   await page.waitForLoadState("networkidle");
   await page.getByText("Monitoring checks completed recently.").waitFor();
   await page.locator(".availability-bar").first().waitFor();
+  await page.locator(".sparkline").first().waitFor();
   assert.match(await page.locator("body").evaluate((element) => getComputedStyle(element).fontFamily), /sans-serif/);
   assert.equal(await page.locator(".live-status article.up").count(), 2);
   assert.equal(await page.locator(".history-link").count(), 2);
   assert.equal(await page.locator(".availability-bar").count(), 2);
   assert.equal(await page.locator(".availability-segment").count(), Object.values(statusHistory).flat().length);
+  assert.equal(await page.locator(".sparkline").count(), 2);
+  assert.equal(await page.locator(".sparkline polyline").count(), 2);
+  assert.match(await page.locator(".sparkline-link").first().getAttribute("aria-label"), /response-time graph/);
   assert.match(await page.locator(".availability-link").first().getAttribute("aria-label"), /oldest to newest/);
   for (const [index, site] of config.sites.entries()) {
     const card = page.locator(".live-status article").nth(index);
     assert.equal(await card.locator(".availability-bar").count(), 1);
     assert.equal(await card.locator(".availability-segment").count(), statusHistory[site.slug].length);
+    assert.equal(await card.locator(".sparkline").count(), 1);
+    assert.match(await card.locator(".sparkline-link").getAttribute("aria-label"), new RegExp(site.name));
+    assert.match(await card.locator("polyline").getAttribute("points"), /^0\.0,[0-9.]+ .*120\.0,[0-9.]+$/);
     assert.equal(await card.locator(".data").count(), 1);
     assert.equal(await card.getByText(/Average response time/).count(), 0);
     assert.equal(await card.locator(".history-link").count(), 1);
@@ -107,9 +119,12 @@ try {
     assert.equal(await card.evaluate((element) => getComputedStyle(element).borderLeftColor), "rgb(32, 191, 107)");
   }
   assert.match(await page.locator(".availability-link").first().getAttribute("aria-label"), /UTC/);
+  assert.match(await page.locator(".sparkline-link").first().getAttribute("aria-label"), new RegExp(`latest ${responseHistory[config.sites[0].slug].at(-1)} milliseconds`));
   assert.equal(await page.locator(".availability-segment.up").first().evaluate((element) => getComputedStyle(element).backgroundColor), "rgb(21, 128, 61)");
   await page.locator(".availability-link").first().focus();
   assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("availability-link")), true);
+  await page.locator(".sparkline-link").first().focus();
+  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("sparkline-link")), true);
   assert.equal(commitsRequests, 0);
   assert.equal(new URL(await page.locator(".history-link").first().getAttribute("href")).pathname, "/history/hackathon-website");
   const desktopCards = await Promise.all([0, 1].map((index) => page.locator(".live-status article").nth(index).boundingBox()));
@@ -150,10 +165,12 @@ try {
   await page.getByText("Monitoring checks completed recently.").waitFor();
   assert.equal(await page.locator(".availability-bar").count(), 1);
   assert.equal(await page.locator(".availability-segment").count(), 1);
+  assert.equal(await page.locator(".sparkline").count(), 0);
   historyFixture = "malformed";
   await page.reload();
   await page.getByText("Monitoring checks completed recently.").waitFor();
   assert.equal(await page.locator(".availability-bar").count(), 0);
+  assert.equal(await page.locator(".sparkline").count(), 0);
   historyFixture = "valid";
   await page.reload();
   await page.getByText("Monitoring checks completed recently.").waitFor();
@@ -169,6 +186,8 @@ try {
   assert.equal(await page.locator(".live-status article.up").count(), 0);
   assert.equal(await page.locator(".live-status article.unknown").count(), 2);
   assert.equal(await page.locator(".availability-bar").count(), 2);
+  assert.equal(await page.locator(".sparkline").count(), 2);
+  assert.equal(await page.locator(".sparkline polyline").count(), 2);
   await page.goto(`${origin}${prefix}/incident/1`);
   await page.getByText(hostileComment, { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.statusPageXss), undefined);

@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 
 export const siteCommit = "7a5549f935bf73be827fe42b9bfe3bd61101ebbb";
 const root = process.cwd();
-const site = resolve(root, ".build/status-page");
+const site = resolve(root, process.env.STATUS_SITE_ROOT || ".build/status-page");
 const head = execFileSync("git", ["-C", site, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 if (head !== siteCommit) throw new Error(`Unexpected Upptime site source: ${head}`);
 const rootConfig = JSON.parse(await readFile(join(root, ".upptimerc.yml"), "utf8"));
@@ -30,6 +30,45 @@ const availabilityHistory = Object.fromEntries(rootConfig.sites.map((configuredS
     .slice(-28);
   return [configuredSite.slug, values];
 }));
+
+function responseTimeFromMessage(message) {
+  const start = message.indexOf(" in ");
+  const end = message.indexOf("ms", start);
+  return start >= 0 && end > start ? Number(message.slice(start + 4, end)) : null;
+}
+
+function responseHistoryFromGit() {
+  return Object.fromEntries(rootConfig.sites.map((configuredSite) => {
+    const log = execFileSync("git", ["log", "--format=%s", "--", "history/" + configuredSite.slug + ".yml"], { encoding: "utf8" });
+    const values = log.split(/\r?\n/)
+      .map((message) => responseTimeFromMessage(message))
+      .filter((value) => Number.isFinite(value))
+      .reverse()
+      .slice(-28);
+    return [configuredSite.slug, values];
+  }));
+}
+
+async function loadResponseHistory() {
+  let raw;
+  try {
+    raw = await readFile(join(root, "history/response-times.json"), "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return responseHistoryFromGit();
+    throw error;
+  }
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid history/response-times.json");
+  return Object.fromEntries(rootConfig.sites.map((configuredSite) => {
+    const values = parsed[configuredSite.slug];
+    if (!Array.isArray(values) || values.some((value) => !Number.isFinite(value))) {
+      throw new Error(`Invalid response-time history for ${configuredSite.slug}`);
+    }
+    return [configuredSite.slug, values.slice(-28)];
+  }));
+}
+
+const responseHistory = await loadResponseHistory();
 
 async function replaceOnce(path, before, after) {
   const target = join(site, path);
@@ -97,6 +136,40 @@ await replaceOnce("src/components/LiveStatus.svelte", `  let { apiBaseUrl, userC
 await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  let sites = [];
   let availabilityHistory = {};
   let historyLoaded = false;
+  let responseHistory = {};
+  let responseHistoryLoaded = false;
+
+  function sparklinePoints(values = []) {
+    if (values.length < 2) return "";
+    const min = Math.min(...values);
+    const range = Math.max(...values) - min || 1;
+    return values.map((value, index) => {
+      const x = (index / (values.length - 1)) * 120;
+      const y = 28 - ((value - min) / range) * 22;
+      return x.toFixed(1) + "," + y.toFixed(1);
+    }).join(" ");
+  }
+
+  function sparklineLabel(site, values = []) {
+    if (!values.length) return "Response-time graph unavailable for " + site.name;
+    return site.name + " response-time graph, latest " + values[values.length - 1] + " milliseconds";
+  }
+
+  async function loadResponseHistory() {
+    if (responseHistoryLoaded) return;
+    responseHistoryLoaded = true;
+    try {
+      const response = await fetch(config.path + "/response-times.json", { cache: "no-store" });
+      if (!response.ok) throw new Error("Response-time history unavailable");
+      const data = await response.json();
+      responseHistory = Object.fromEntries(config.sites.map((site) => [
+        site.slug,
+        Array.isArray(data[site.slug]) ? data[site.slug].filter((value) => Number.isFinite(value)).slice(-28) : [],
+      ]));
+    } catch {
+      responseHistory = {};
+    }
+  }
 
   function availabilityLabel(site, statuses = []) {
     const checks = statuses.map((check) => typeof check === "string" ? { status: check } : check);
@@ -172,6 +245,7 @@ await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
         sites = result.sites;
         monitorFresh = result.fresh;
         loadAvailabilityHistory();
+        loadResponseHistory();
       } catch { monitorFresh = false; }
       loading = false;
       if (form) form.classList.remove("changed");
@@ -191,7 +265,14 @@ await replaceOnce("src/components/LiveStatus.svelte", `    {/each}
     <p role="status">Monitoring data unavailable; current availability is unknown.</p>
   {/if}
 </section>`);
-await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `        {#if availabilityHistory[site.slug] && availabilityHistory[site.slug].length}
+await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `        {#if responseHistory[site.slug] && responseHistory[site.slug].length > 1}
+          <a class="sparkline-link" href={\`\${config.path}/history/\${site.slug}\`} aria-label={sparklineLabel(site, responseHistory[site.slug])}>
+            <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true">
+              <polyline points={sparklinePoints(responseHistory[site.slug])} />
+            </svg>
+          </a>
+        {/if}
+        {#if availabilityHistory[site.slug] && availabilityHistory[site.slug].length}
           <a class="availability-link" href={\`\${config.path}/history/\${site.slug}\`} aria-label={availabilityLabel(site, availabilityHistory[site.slug])}>
             <span class="availability-bar" aria-hidden="true">
               {#each availabilityHistory[site.slug] as check}
@@ -243,6 +324,36 @@ await replaceOnce("src/components/LiveStatus.svelte", `  .data {
   .history-link:focus-visible {
     opacity: 1;
     text-decoration: underline;
+  }
+  .sparkline-link {
+    color: var(--nav-current-border-bottom-color);
+    display: block;
+    margin: 0.9rem 0 0.15rem;
+    max-width: 16rem;
+  }
+  .sparkline {
+    display: block;
+    height: 2.25rem;
+    overflow: visible;
+    width: 100%;
+  }
+  .sparkline polyline {
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 2.5;
+    vector-effect: non-scaling-stroke;
+  }
+  .up .sparkline-link { color: var(--up-border-left-color); }
+  .down .sparkline-link { color: var(--down-border-left-color); }
+  .degraded .sparkline-link { color: var(--degraded-border-left-color); }
+  .unknown .sparkline-link { color: var(--availability-unknown-color); }
+  .sparkline-link:hover,
+  .sparkline-link:focus-visible {
+    opacity: 0.78;
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
   }
   .availability-link {
     display: block;
@@ -367,6 +478,7 @@ await copyFile(join(root, ".upptimerc.yml"), join(root, ".build/.upptimerc.yml")
 await cp(join(root, "assets"), join(site, "assets"), { recursive: true });
 await cp(join(root, "assets"), join(site, "static"), { recursive: true });
 await writeFile(join(site, "static/status-history.json"), JSON.stringify(availabilityHistory));
+await writeFile(join(site, "static/response-times.json"), JSON.stringify(responseHistory));
 for (const file of ["package.json", "package-lock.json", ".npmrc"]) {
   await copyFile(join(root, "locked-build/site", file), join(site, file));
 }

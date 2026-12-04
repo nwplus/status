@@ -3,9 +3,6 @@ on:
   push:
     branches: [main]
     paths: [".upptimerc.yml", "assets/**", "history/**", "locked-build/**", "scripts/**", ".github/workflows/locked-site.yml"]
-  workflow_run:
-    workflows: ["Uptime CI"]
-    types: [completed]
   schedule:
     - cron: "17 1 * * *"
   workflow_dispatch:
@@ -16,9 +13,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: >-
-      (github.event_name != 'workflow_run' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:

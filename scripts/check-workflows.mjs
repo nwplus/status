@@ -7,7 +7,6 @@ const require = createRequire(new URL("../.build/status-page/package.json", impo
 const { load } = require("js-yaml");
 const lockBytes = await readFile("locked-build/site/package-lock.json");
 const review = JSON.parse(await readFile("locked-build/site/dependency-review.json", "utf8"));
-const config = JSON.parse(await readFile(".upptimerc.yml", "utf8"));
 assert.equal(createHash("sha256").update(lockBytes.toString().replaceAll("\r\n", "\n")).digest("hex"), review.lockSha256, "Dependency review must cover the current lockfile");
 
 const workflowsDir = join(process.cwd(), ".github", "workflows");
@@ -29,6 +28,8 @@ const reviewedRefs = new Map([
   ["actions/download-artifact", "37930b1c2abaa49bbe596cd826c3c89aef350131"],
 ]);
 
+if (files.includes("uptime.yml")) invalidPermissions.push("uptime.yml: GitHub must not own monitor refresh");
+
 for (const file of files) {
   const source = await readFile(join(workflowsDir, file), "utf8");
   const usesRefs = [...source.matchAll(/^\s*(?:-\s*)?uses:\s*([^\s#]+)@([^\s#]+)\s*$/gm)];
@@ -41,9 +42,6 @@ for (const file of files) {
   if (file !== "locked-site.yml" && !permissions.includes("  contents: write")) missingPermissions.push(`${file}: contents: write`);
   if (file === "setup.yml" && !permissions.includes("  actions: write")) {
     missingPermissions.push(`${file}: actions: write`);
-  }
-  if (file === "uptime.yml" && !permissions.includes("  issues: write")) {
-    missingPermissions.push(`${file}: issues: write`);
   }
   if (manualOnlyWorkflows.has(file)) {
     if (/^\s+schedule:/m.test(source) || /^\s+repository_dispatch:/m.test(source)) {
@@ -59,12 +57,6 @@ for (const file of files) {
   if (legacy.has(file) && workflow.jobs.release.if !== "${{ false }}") {
     invalidPermissions.push(`${file}: unsafe upstream job must remain disabled`);
   }
-  if (file === "uptime.yml" && workflow.jobs.release.if !== "vars.UPTIME_ENABLED == 'true' && github.ref == 'refs/heads/main'") {
-    invalidPermissions.push(`${file}: monitoring activation guard missing`);
-  }
-  if (file === "uptime.yml" && !source.includes(`cron: "${config.workflowSchedule.uptime}"`)) {
-    invalidPermissions.push(`${file}: schedule differs from .upptimerc.yml`);
-  }
   if (source.includes("secrets.")) invalidPermissions.push(`${file}: unexpected stored credential reference`);
   for (const [name, job] of Object.entries(workflow.jobs)) {
     const effective = job.permissions || workflow.permissions;
@@ -75,6 +67,7 @@ for (const file of files) {
     }
   }
   if (file === "locked-site.yml") {
+    if (!source.includes("history/**")) invalidPermissions.push("locked-site.yml must rebuild when history changes");
     if (workflow.permissions.contents !== "read" || workflow.jobs.build.permissions) invalidPermissions.push("Site build must inherit contents:read only");
     if (workflow.jobs.deploy.permissions.contents !== "write") invalidPermissions.push("Site deployment needs contents:write");
     const build = JSON.stringify(workflow.jobs.build);

@@ -14,6 +14,10 @@ Current repository: `nwplus/status`, public. The organization created a new empt
 - [x] Configure `status.nwplus.io` after Pages is ready: custom root-path mode is tested, CNAME is registered on Pages, and DNS points to `nwplus.github.io`.
 - [x] Verify domain ownership, HTTPS and certificate provisioning at the custom domain. The 2026-12-03 Pages reset completed; the certificate is approved through 2027-03-03, HTTPS is enforced, the page/CSS/logo returned 200 over normal TLS, and HTTP redirects to HTTPS. GitHub Pages URLs do not receive repository-transfer redirects.
 - [ ] Verify incident history at the custom domain. Keep this separate from certificate verification so a Pages redirect or cache issue cannot be mistaken for monitor-history validation.
-- [ ] Recheck monitor results and incident creation. Keep duplicate Slack alerts disabled while Grafana owns notifications.
+- [ ] Create a GitHub App installed only on `nwplus/status`, with the minimum contents read/write permission needed for the publisher.
+- [ ] Create a Grafana Cloud metrics-read token for the existing synthetic jobs; never reuse an application or Slack credential.
+- [ ] Deploy `infra/monitoring/status-publisher` to Cloudflare Workers with its three secret values, then run one real publication and confirm the resulting commit, Pages build, freshness record and card graphs.
+- [ ] Confirm two consecutive Cloudflare Cron publications before removing the old GitHub monitor scheduler from the live default branch.
+- [ ] Verify incident history at the custom domain and recheck monitor results. Keep duplicate Slack alerts disabled while Grafana owns notifications.
 
 Use `nwplus.github.io` as the Pages DNS target once the site is ready. Never leave a dangling custom-domain record. No DNS change is performed by this checklist.

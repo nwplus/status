@@ -4,16 +4,19 @@ Public availability history for nwPlus services, powered by [Upptime](https://gi
 
 ## Current state
 
-GitHub Actions, the locked site build and the two public monitors are active.
-The first real checks returned HTTP 200 for the nwHacks website and hacker portal,
-and the validated freshness record is public. GitHub Pages is deployed and the
-DNS-only custom-domain record is published. The custom-domain binding was
-reset on 2026-12-03 UTC; the certificate is now approved through 2027-03-03,
-HTTPS enforcement is enabled, and HTTP redirects to HTTPS. The final live check
-on 2026-12-03 UTC returned 200 over normal TLS for the page, `/global.css` and
-`/nwplus-logo.svg`, and returned HTTP 301 to HTTPS from the plain-HTTP URL.
-Grafana handles private Slack alerts; this repository has no Slack credentials
-and must not send duplicate alerts.
+The locked site build and the two public monitors are active. Grafana handles
+the synthetic checks and private Slack alerts; this repository has no Slack
+credentials and must not send duplicate alerts. A Cloudflare Worker publisher
+is prepared to read Grafana's Prometheus samples and publish the existing
+Upptime history contract, but its scoped credentials and first live publication
+are still pending. Until that cutover is verified, treat the public freshness
+record as a last-known value and do not claim that scheduled monitoring is live.
+GitHub Pages is deployed and the DNS-only custom-domain record is published.
+The custom-domain binding was reset on 2026-12-03 UTC; the certificate is now
+approved through 2027-03-03, HTTPS enforcement is enabled, and HTTP redirects to
+HTTPS. The final live check on 2026-12-03 UTC returned 200 over normal TLS for
+the page, `/global.css` and `/nwplus-logo.svg`, and returned HTTP 301 to HTTPS
+from the plain-HTTP URL.
 
 The website uses the official Upptime source at a fixed commit and a reviewed
 311-package lockfile. `Locked Site CI` installs with lifecycle hooks disabled,
@@ -30,24 +33,25 @@ not portal sign-in or application functionality.
 `Locked Site CI` runs on relevant `main` changes, daily and by manual dispatch.
 The default Pages HTML, CSS and logo were verified over HTTPS before custom DNS;
 the custom domain now serves the same page over enforced HTTPS.
-The monitoring job uses repository variable `UPTIME_ENABLED=true` and a five-minute
-schedule at minutes 3, 8, 13, and so on, avoiding the top-of-hour load window.
-That cron expression is kept in `.upptimerc.yml` and the generated workflow; a
-matching schedule-change commit is now on `main` to reactivate GitHub's scheduler
-after a stopped-schedule condition. No `schedule` event has appeared in the live
-run history yet, so activation remains pending verification. Linux export and
-Chrome tests pass in both default Pages and custom-domain modes.
+The external publisher is intended to run every five minutes from Cloudflare
+Cron, avoiding GitHub's unreliable scheduled-event path. It fails closed when
+Grafana data is missing or stale and writes one atomic Git commit containing the
+summary, history, response-time points and freshness record. Deployment requires
+a scoped GitHub App, Grafana metrics token and Cloudflare Worker secrets; no
+credentials belong in this repository. Linux export and Chrome tests pass in
+both default Pages and custom-domain modes.
 Legacy template, dependency-update, graph-image and unlocked site jobs are
 disabled. Upstream regeneration must not replace these controls.
 
-Each monitor run refreshes every target, regenerates the Upptime summary, and
+Each publisher run refreshes every target, regenerates the Upptime summary, and
 validates timestamps and status consistency before publishing a hash-bound
 freshness record. The page refreshes every minute and shows unknown availability
 after twenty minutes without matching, validated data. Incident comments are
 escaped text. The public page never accepts GitHub credentials. Each live-status
-card shows a compact availability history bar linked to its full history, and the
-navigation toggle switches between light and black dark themes. The locked site
-build also runs when monitoring history changes, keeping those bars current.
+card shows a response-time sparkline and a compact availability history bar,
+both linked to its full history; the navigation toggle switches between light
+and black dark themes. The locked site build also runs when monitoring history
+changes, keeping both graphs current.
 
 Template provenance: `upptime/upptime@c1e8c45b3559ad332a16ecf1789e67bd811e9d3e` (2026-11-23). Application code and status-page source remain separate deployments.
 

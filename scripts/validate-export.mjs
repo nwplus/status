@@ -13,6 +13,10 @@ const statusHistory = JSON.parse(await readFile(join(dir, "status-history.json")
 assert.deepEqual(Object.keys(statusHistory).sort(), config.sites.map((site) => site.slug).sort());
 assert.ok(config.sites.every((site) => Array.isArray(statusHistory[site.slug])));
 assert.ok(Object.values(statusHistory).flat().every((check) => check && ["up", "degraded", "down", "unknown"].includes(check.status) && Number.isFinite(Date.parse(check.checkedAt))));
+const responseHistory = JSON.parse(await readFile(join(dir, "response-times.json"), "utf8"));
+assert.deepEqual(Object.keys(responseHistory).sort(), config.sites.map((site) => site.slug).sort());
+assert.ok(config.sites.every((site) => Array.isArray(responseHistory[site.slug])));
+assert.ok(Object.values(responseHistory).flat().every((value) => Number.isFinite(value) && value >= 0));
 if (config["status-website"].cname) {
   assert.equal((await readFile(join(dir, "CNAME"), "utf8")).trim(), config["status-website"].cname);
 }
