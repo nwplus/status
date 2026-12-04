@@ -239,9 +239,11 @@ try {
   assert.equal(await page.locator(".availability-bar").count(), 0);
   assert.equal(await page.locator(".sparkline").count(), 0);
   historyFixture = "valid";
-  await page.reload();
+  fixtureNow += 60_000;
+  await page.clock.fastForward(60_000);
   await page.getByText("Monitoring checks completed recently.").waitFor();
   await page.locator(".availability-bar").first().waitFor();
+  await page.locator(".sparkline").first().waitFor();
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow at ${width}px`);

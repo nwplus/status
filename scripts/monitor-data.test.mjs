@@ -146,3 +146,19 @@ test("legacy rollback validation emits the compatible hash-bound contract", asyn
   assert.equal(record.responseHistorySha256, createHash("sha256").update(JSON.stringify(responseHistory)).digest("hex"));
   assert.equal(record.availabilityHistorySha256, createHash("sha256").update(JSON.stringify(record.availabilityHistory)).digest("hex"));
 });
+
+test("legacy rollback rejects a missing current response time even with prior history", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "nwplus-legacy-stale-response-test-"));
+  await mkdir(join(dir, "history"));
+  await writeFile(join(dir, ".upptimerc.yml"), JSON.stringify(config));
+  const checkedAt = new Date(Date.now() - 1_000).toISOString();
+  await writeFile(join(dir, "history/summary.json"), JSON.stringify(config.sites.map((site) => ({ ...site, status: "up" }))));
+  await writeFile(join(dir, "history/response-times.json"), JSON.stringify({ "site-a": [120], "site-b": [130] }));
+  for (const site of config.sites) {
+    await writeFile(join(dir, `history/${site.slug}.yml`), `url: ${site.url}\nstatus: up\nlastUpdated: ${checkedAt}\n`);
+  }
+  const validator = fileURLToPath(new URL("./validate-monitor.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [validator], { cwd: dir, env: { ...process.env, MONITOR_STARTED_AT: new Date(Date.now() - 10_000).toISOString() }, encoding: "utf8" });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Missing current response time/);
+});

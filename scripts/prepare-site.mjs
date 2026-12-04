@@ -282,9 +282,7 @@ await replaceOnce("src/components/LiveStatus.svelte", `  let { apiBaseUrl, userC
 `, "");
 await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  let sites = [];
   let availabilityHistory = {};
-  let historyLoaded = false;
   let responseHistory = {};
-  let responseHistoryLoaded = false;
 
   function sparklinePoints(values = []) {
     if (values.length < 2) return "";
@@ -303,8 +301,6 @@ await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  le
   }
 
   async function loadResponseHistory() {
-    if (responseHistoryLoaded) return;
-    responseHistoryLoaded = true;
     try {
       const response = await fetch(config.path + "/response-times.json", { cache: "no-store" });
       if (!response.ok) throw new Error("Response-time history unavailable");
@@ -339,8 +335,6 @@ await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  le
   }
 
   async function loadAvailabilityHistory() {
-    if (historyLoaded) return;
-    historyLoaded = true;
     try {
       const response = await fetch(config.path + "/status-history.json", { cache: "no-store" });
       if (!response.ok) throw new Error("Availability history unavailable");

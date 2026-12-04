@@ -14,7 +14,6 @@ permissions:
   actions: read
 jobs:
   verify:
-    if: github.event_name == 'workflow_dispatch' || hashFiles('.github/workflows/uptime.yml') == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -26,6 +25,7 @@ jobs:
         with:
           node-version: "24.18.0"
       - name: Verify two Worker publications and deployed Pages artifact
+        if: github.event_name == 'workflow_dispatch' || hashFiles('.github/workflows/uptime.yml') == ''
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_BRANCH: ${{ github.event.pull_request.base.ref || github.ref_name }}

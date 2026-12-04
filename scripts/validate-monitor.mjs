@@ -55,8 +55,8 @@ const responseHistory = Object.fromEntries(sites.map((site) => {
     ? previousResponseHistory[site.slug].filter((value) => Number.isFinite(value)).slice(-(MAX_HISTORY_POINTS - 1))
     : [];
   const current = summary.find((entry) => entry.slug === site.slug)?.time;
-  assert.ok(Number.isFinite(current) || previous.length > 0, `Missing response time for ${site.slug}`);
-  return [site.slug, Number.isFinite(current) ? [...previous, current] : previous];
+  assert.ok(Number.isFinite(current) && current >= 0, `Missing current response time for ${site.slug}`);
+  return [site.slug, [...previous, current]];
 }));
 
 const previousMonitoring = await readJsonIfPresent("history/monitoring.json", {});
