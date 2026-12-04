@@ -12,7 +12,7 @@ const config = JSON.parse(await readFile(".upptimerc.yml", "utf8"));
 const statusHistory = JSON.parse(await readFile(join(dir, "status-history.json"), "utf8"));
 assert.deepEqual(Object.keys(statusHistory).sort(), config.sites.map((site) => site.slug).sort());
 assert.ok(config.sites.every((site) => Array.isArray(statusHistory[site.slug])));
-assert.ok(Object.values(statusHistory).flat().every((status) => ["up", "degraded", "down", "unknown"].includes(status)));
+assert.ok(Object.values(statusHistory).flat().every((check) => check && ["up", "degraded", "down", "unknown"].includes(check.status) && Number.isFinite(Date.parse(check.checkedAt))));
 if (config["status-website"].cname) {
   assert.equal((await readFile(join(dir, "CNAME"), "utf8")).trim(), config["status-website"].cname);
 }

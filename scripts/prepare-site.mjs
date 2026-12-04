@@ -18,9 +18,13 @@ function statusFromMessage(message) {
 }
 
 const availabilityHistory = Object.fromEntries(rootConfig.sites.map((configuredSite) => {
-  const log = execFileSync("git", ["log", "--format=%s", "--", "history/" + configuredSite.slug + ".yml"], { encoding: "utf8" });
+  const log = execFileSync("git", ["log", "--format=%s%x09%cI", "--", "history/" + configuredSite.slug + ".yml"], { encoding: "utf8" });
   const values = log.split(/\r?\n/)
-    .map((message) => statusFromMessage(message))
+    .map((entry) => {
+      const [message, checkedAt] = entry.split("\t");
+      const status = statusFromMessage(message);
+      return status ? { status, checkedAt } : null;
+    })
     .filter(Boolean)
     .reverse()
     .slice(-28);
@@ -95,15 +99,23 @@ await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  le
   let historyLoaded = false;
 
   function availabilityLabel(site, statuses = []) {
-    const counts = statuses.reduce((result, status) => {
-      result[status] = (result[status] || 0) + 1;
+    const checks = statuses.map((check) => typeof check === "string" ? { status: check } : check);
+    const counts = checks.reduce((result, check) => {
+      result[check.status] = (result[check.status] || 0) + 1;
       return result;
     }, {});
     const summary = ["up", "degraded", "down", "unknown"]
       .filter((status) => counts[status])
       .map((status) => counts[status] + " " + status)
       .join(", ");
-    return site.name + " recent availability history: " + summary + ". Open full history.";
+    const timeline = checks.map((check, index) => {
+      const parsed = Date.parse(check.checkedAt || "");
+      const label = Number.isFinite(parsed)
+        ? new Date(parsed).toISOString().slice(0, 16).replace("T", " ") + " UTC"
+        : "check " + (index + 1);
+      return label + ": " + check.status;
+    }).join(", ");
+    return site.name + " recent availability history, oldest to newest: " + timeline + ". " + summary + ". Open full history.";
   }
 
   async function loadAvailabilityHistory() {
@@ -116,7 +128,10 @@ await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  le
       availabilityHistory = Object.fromEntries(config.sites.map((site) => [
         site.slug,
         Array.isArray(data[site.slug])
-          ? data[site.slug].filter((status) => ["up", "degraded", "down", "unknown"].includes(status)).slice(-28)
+          ? data[site.slug]
+            .map((check) => typeof check === "string" ? { status: check } : check)
+            .filter((check) => check && ["up", "degraded", "down", "unknown"].includes(check.status) && (!check.checkedAt || Number.isFinite(Date.parse(check.checkedAt))))
+            .slice(-28)
           : [],
       ]));
     } catch {
@@ -179,8 +194,8 @@ await replaceOnce("src/components/LiveStatus.svelte", `    {/each}
 await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `        {#if availabilityHistory[site.slug] && availabilityHistory[site.slug].length}
           <a class="availability-link" href={\`\${config.path}/history/\${site.slug}\`} aria-label={availabilityLabel(site, availabilityHistory[site.slug])}>
             <span class="availability-bar" aria-hidden="true">
-              {#each availabilityHistory[site.slug] as status}
-                <span class={\`availability-segment \${status}\`}></span>
+              {#each availabilityHistory[site.slug] as check}
+                <span class={\`availability-segment \${check.status}\`}></span>
               {/each}
             </span>
             <span class="availability-scale" aria-hidden="true"><span>Older</span><span>Recent</span></span>
@@ -242,15 +257,15 @@ await replaceOnce("src/components/LiveStatus.svelte", `  .data {
     width: 100%;
   }
   .availability-segment {
-    background: var(--nav-current-border-bottom-color);
+    background: var(--availability-unknown-color);
     border-radius: 2px;
     flex: 1 1 0;
     min-width: 2px;
   }
-  .availability-segment.up { background: var(--up-border-left-color); }
-  .availability-segment.down { background: var(--down-border-left-color); }
-  .availability-segment.degraded { background: var(--degraded-border-left-color); }
-  .availability-segment.unknown { background: var(--nav-current-border-bottom-color); }
+  .availability-segment.up { background: var(--availability-up-color); }
+  .availability-segment.down { background: var(--availability-down-color); }
+  .availability-segment.degraded { background: var(--availability-degraded-color); }
+  .availability-segment.unknown { background: var(--availability-unknown-color); }
   .availability-scale {
     color: inherit;
     display: flex;

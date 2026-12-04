@@ -45,7 +45,7 @@ try {
   await context.route(`${publicSite}/**`, async (route) => {
     const target = new URL(route.request().url());
     if (target.pathname.endsWith("/status-history.json") && historyFixture !== "valid") {
-      const body = historyFixture === "partial" ? JSON.stringify({ [config.sites[0].slug]: ["up"] }) : "{";
+      const body = historyFixture === "partial" ? JSON.stringify({ [config.sites[0].slug]: [{ status: "up" }] }) : "{";
       await route.fulfill({ status: 200, contentType: "application/json", body }); return;
     }
     const response = await fetch(`${origin}${target.pathname}${target.search}`);
@@ -94,7 +94,7 @@ try {
   assert.equal(await page.locator(".history-link").count(), 2);
   assert.equal(await page.locator(".availability-bar").count(), 2);
   assert.equal(await page.locator(".availability-segment").count(), Object.values(statusHistory).flat().length);
-  assert.match(await page.locator(".availability-link").first().getAttribute("aria-label"), /recent availability history/);
+  assert.match(await page.locator(".availability-link").first().getAttribute("aria-label"), /oldest to newest/);
   for (const [index, site] of config.sites.entries()) {
     const card = page.locator(".live-status article").nth(index);
     assert.equal(await card.locator(".availability-bar").count(), 1);
@@ -103,9 +103,11 @@ try {
     assert.equal(await card.getByText(/Average response time/).count(), 0);
     assert.equal(await card.locator(".history-link").count(), 1);
     assert.match(await card.locator(".availability-link").getAttribute("aria-label"), new RegExp(site.name));
-    assert.equal(await card.locator(".availability-segment.up").count(), statusHistory[site.slug].filter((status) => status === "up").length);
+    assert.equal(await card.locator(".availability-segment.up").count(), statusHistory[site.slug].filter((check) => check.status === "up").length);
     assert.equal(await card.evaluate((element) => getComputedStyle(element).borderLeftColor), "rgb(32, 191, 107)");
   }
+  assert.match(await page.locator(".availability-link").first().getAttribute("aria-label"), /UTC/);
+  assert.equal(await page.locator(".availability-segment.up").first().evaluate((element) => getComputedStyle(element).backgroundColor), "rgb(21, 128, 61)");
   await page.locator(".availability-link").first().focus();
   assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("availability-link")), true);
   assert.equal(commitsRequests, 0);
@@ -121,6 +123,7 @@ try {
   const darkBackground = await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor);
   assert.notEqual(darkBackground, lightBackground);
   assert.equal(darkBackground, "rgb(0, 0, 0)");
+  assert.equal(await page.locator(".availability-segment.up").first().evaluate((element) => getComputedStyle(element).backgroundColor), "rgb(43, 213, 118)");
   await page.setViewportSize({ width: 390, height: 900 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.equal(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor), "rgb(0, 0, 0)");

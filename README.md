@@ -46,7 +46,8 @@ freshness record. The page refreshes every minute and shows unknown availability
 after twenty minutes without matching, validated data. Incident comments are
 escaped text. The public page never accepts GitHub credentials. Each live-status
 card shows a compact availability history bar linked to its full history, and the
-navigation toggle switches between light and black dark themes.
+navigation toggle switches between light and black dark themes. The locked site
+build also runs when monitoring history changes, keeping those bars current.
 
 Template provenance: `upptime/upptime@c1e8c45b3559ad332a16ecf1789e67bd811e9d3e` (2026-11-23). Application code and status-page source remain separate deployments.
 
