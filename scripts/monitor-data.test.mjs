@@ -147,6 +147,32 @@ test("legacy rollback validation emits the compatible hash-bound contract", asyn
   assert.equal(record.availabilityHistorySha256, createHash("sha256").update(JSON.stringify(record.availabilityHistory)).digest("hex"));
 });
 
+test("legacy rollback canonicalizes history keys when status sites are reordered", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "nwplus-legacy-order-test-"));
+  await mkdir(join(dir, "history"));
+  const reversedConfig = {
+    ...config,
+    sites: [...config.sites].reverse(),
+    monitoring: { ...config.monitoring, sites: [...config.monitoring.sites].reverse() },
+  };
+  await writeFile(join(dir, ".upptimerc.yml"), JSON.stringify(reversedConfig));
+  const checkedAt = new Date(Date.now() - 1_000).toISOString();
+  const legacySummary = reversedConfig.sites.map((site, index) => ({ ...site, status: "up", time: 120 + index }));
+  await writeFile(join(dir, "history/summary.json"), JSON.stringify(legacySummary));
+  for (const site of reversedConfig.sites) {
+    await writeFile(join(dir, `history/${site.slug}.yml`), `url: ${site.url}\nstatus: up\nlastUpdated: ${checkedAt}\n`);
+  }
+  const validator = fileURLToPath(new URL("./validate-monitor.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [validator], { cwd: dir, env: { ...process.env, MONITOR_STARTED_AT: new Date(Date.now() - 10_000).toISOString() }, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const record = JSON.parse(await readFile(join(dir, "history/monitoring.json"), "utf8"));
+  const responseHistory = JSON.parse(await readFile(join(dir, "history/response-times.json"), "utf8"));
+  assert.deepEqual(Object.keys(responseHistory), ["site-a", "site-b"]);
+  assert.deepEqual(responseHistory, { "site-a": [121], "site-b": [120] });
+  assert.deepEqual(Object.keys(record.availabilityHistory), ["site-a", "site-b"]);
+  assert.equal(record.responseHistorySha256, createHash("sha256").update(JSON.stringify(responseHistory)).digest("hex"));
+});
+
 test("legacy rollback rejects a missing current response time even with prior history", async () => {
   const dir = await mkdtemp(join(tmpdir(), "nwplus-legacy-stale-response-test-"));
   await mkdir(join(dir, "history"));

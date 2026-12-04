@@ -50,7 +50,8 @@ async function readJsonIfPresent(path, fallback) {
 }
 
 const previousResponseHistory = await readJsonIfPresent("history/response-times.json", {});
-const responseHistory = Object.fromEntries(sites.map((site) => {
+const orderedSites = [...sites].sort((left, right) => left.slug.localeCompare(right.slug));
+const responseHistory = Object.fromEntries(orderedSites.map((site) => {
   const previous = Array.isArray(previousResponseHistory?.[site.slug])
     ? previousResponseHistory[site.slug].filter((value) => Number.isFinite(value)).slice(-(MAX_HISTORY_POINTS - 1))
     : [];
@@ -60,7 +61,7 @@ const responseHistory = Object.fromEntries(sites.map((site) => {
 }));
 
 const previousMonitoring = await readJsonIfPresent("history/monitoring.json", {});
-const availabilityHistory = Object.fromEntries(sites.map((site) => {
+const availabilityHistory = Object.fromEntries(orderedSites.map((site) => {
   const previous = Array.isArray(previousMonitoring?.availabilityHistory?.[site.slug])
     ? previousMonitoring.availabilityHistory[site.slug].filter((point) => point && ["up", "down", "degraded", "unknown"].includes(point.status) && Number.isFinite(Date.parse(point.checkedAt || ""))).slice(-(MAX_HISTORY_POINTS - 1))
     : [];
