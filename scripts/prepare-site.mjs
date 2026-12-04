@@ -470,6 +470,8 @@ await replaceOnce("src/components/Summary.svelte", `  onMount(async () => {
       loading = false;
     }
     refresh();
+    const timer = setInterval(refresh, 60000);
+    return () => clearInterval(timer);
   });`);
 await replaceOnce("src/components/Summary.svelte", `      <span class={\`tag \${summary.status}\`}>
         {summary.status === 'up' ? config.i18n.up : config.i18n.down}

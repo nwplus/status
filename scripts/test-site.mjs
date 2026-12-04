@@ -37,6 +37,7 @@ let rateLimited = false;
 let missingSummary = false;
 let historyFixture = "valid";
 let commitsRequests = 0;
+let fixtureNow = Date.now();
 const hostileComment = '<img src=x onerror="window.statusPageXss=true">[click](javascript:alert(1))';
 let page;
 try {
@@ -81,7 +82,7 @@ try {
     }
     const summary = config.sites.map((site) => ({ ...site, icon: `${origin}${prefix}/nwplus-logo.svg`, status: "up", uptime: "100%", uptimeDay: "100%", uptimeWeek: "100%", time: 120, timeDay: 120, timeWeek: 120 }));
     const raw = JSON.stringify(summary);
-    const checkedAt = new Date(Date.now() - (fresh ? 60_000 : 3_600_000)).toISOString();
+    const checkedAt = new Date(fixtureNow - (fresh ? 60_000 : 3_600_000)).toISOString();
     const heartbeat = { checkedAt, summarySha256: createHash("sha256").update(raw).digest("hex"), sites: summary.map((site) => ({ ...site, checkedAt })) };
     await route.fulfill({ contentType: "application/json", body: route.request().url().endsWith("monitoring.json") ? JSON.stringify(heartbeat) : raw });
   });
@@ -146,6 +147,17 @@ try {
   assert.equal(await page.locator(".uptime-history .availability-segment.up").count(), statusHistory[config.sites[0].slug].filter((check) => check.status === "up").length);
   await page.locator("canvas").waitFor();
   assert.equal(await page.locator("canvas").count(), 1);
+  fresh = false;
+  await page.clock.fastForward(21 * 60_000);
+  fixtureNow += 21 * 60_000;
+  await page.locator(".tag.unknown").waitFor();
+  assert.equal(await page.locator(".tag.unknown").count(), 1);
+  assert.equal(await page.locator(".uptime-history .availability-segment").count(), statusHistory[config.sites[0].slug].length);
+  fresh = true;
+  fixtureNow += 60_000;
+  await page.clock.fastForward(60_000);
+  await page.locator(".tag.up").waitFor();
+  assert.equal(await page.locator(".tag.unknown").count(), 0);
   await page.goto(`${origin}${prefix}/`);
   await page.getByText("Monitoring checks completed recently.").waitFor();
   historyFixture = "partial";
