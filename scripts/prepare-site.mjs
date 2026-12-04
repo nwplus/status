@@ -10,6 +10,7 @@ const site = resolve(root, process.env.STATUS_SITE_ROOT || ".build/status-page")
 const head = execFileSync("git", ["-C", site, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 if (head !== siteCommit) throw new Error(`Unexpected Upptime site source: ${head}`);
 const rootConfig = JSON.parse(await readFile(join(root, ".upptimerc.yml"), "utf8"));
+const orderedSites = [...rootConfig.sites].sort((left, right) => left.slug.localeCompare(right.slug));
 
 function statusFromMessage(message) {
   const normalized = message.toLowerCase();
@@ -20,7 +21,7 @@ function statusFromMessage(message) {
 }
 
 function availabilityHistoryFromGit() {
-  return Object.fromEntries(rootConfig.sites.map((configuredSite) => {
+  return Object.fromEntries(orderedSites.map((configuredSite) => {
     const log = execFileSync("git", ["log", "--format=%s%x09%cI", "--", "history/" + configuredSite.slug + ".yml"], { encoding: "utf8" });
     const values = log.split(/\r?\n/)
       .map((entry) => {
@@ -45,7 +46,7 @@ async function loadAvailabilityHistory() {
     const raw = await readFile(join(root, "history/monitoring.json"), "utf8");
     const parsed = JSON.parse(raw);
     if (validAvailabilityHistory(parsed.availabilityHistory)) {
-      return Object.fromEntries(rootConfig.sites.map((configuredSite) => [configuredSite.slug, parsed.availabilityHistory[configuredSite.slug].slice(-28)]));
+      return Object.fromEntries(orderedSites.map((configuredSite) => [configuredSite.slug, parsed.availabilityHistory[configuredSite.slug].slice(-28)]));
     }
   } catch { /* An older bootstrap has no structured history; use its Git history. */ }
   return availabilityHistoryFromGit();
@@ -58,7 +59,7 @@ function responseTimeFromMessage(message) {
 }
 
 function responseHistoryFromGit() {
-  return Object.fromEntries(rootConfig.sites.map((configuredSite) => {
+  return Object.fromEntries(orderedSites.map((configuredSite) => {
     const log = execFileSync("git", ["log", "--format=%s", "--", "history/" + configuredSite.slug + ".yml"], { encoding: "utf8" });
     const values = log.split(/\r?\n/)
       .map((message) => responseTimeFromMessage(message))
@@ -79,7 +80,7 @@ async function loadResponseHistory() {
   }
   const parsed = JSON.parse(raw);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid history/response-times.json");
-  return Object.fromEntries(rootConfig.sites.map((configuredSite) => {
+  return Object.fromEntries(orderedSites.map((configuredSite) => {
     const values = parsed[configuredSite.slug];
     if (!Array.isArray(values) || values.some((value) => !Number.isFinite(value))) {
       throw new Error(`Invalid response-time history for ${configuredSite.slug}`);

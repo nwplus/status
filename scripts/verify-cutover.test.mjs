@@ -47,7 +47,9 @@ function response(body, status = 200) {
 }
 
 test("cutover evidence requires two Worker publications and matching Pages builds", async () => {
-  const fetchImpl = async (input) => {
+  const calls = [];
+  const fetchImpl = async (input, options = {}) => {
+    calls.push({ url: new URL(input).toString(), options });
     const url = new URL(input);
     if (url.hostname === "api.github.com" && url.pathname.endsWith("/commits")) return response(commits);
     if (url.hostname === "api.github.com" && url.pathname.endsWith("/commits/worker-new")) {
@@ -71,6 +73,9 @@ test("cutover evidence requires two Worker publications and matching Pages build
 
   const result = await verifyCutover({ fetchImpl, now, sites: expectedSites, publicBase: "https://status.example.com" });
   assert.equal(result.latest.sha, "worker-new");
+  const rawCalls = calls.filter(({ url }) => new URL(url).hostname === "raw.githubusercontent.com");
+  assert.ok(rawCalls.length > 0);
+  assert.ok(rawCalls.every(({ options }) => options.redirect === "error" && !Object.hasOwn(options.headers, "Authorization")));
   await assert.rejects(() => verifyCutover({ fetchImpl: async (input, options) => {
     const result = await fetchImpl(input, options);
     if (new URL(input).pathname.endsWith("/actions/workflows/locked-site.yml/runs")) {

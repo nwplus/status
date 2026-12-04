@@ -13,9 +13,10 @@ function repositoryParts(repository) {
   return match;
 }
 
-async function requestText(url, fetchImpl, useGithubAuth = true) {
+async function requestText(url, fetchImpl, { useGithubAuth = true } = {}) {
   const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
   const response = await fetchImpl(url, {
+    redirect: "error",
     headers: {
       Accept: "application/vnd.github+json",
       "User-Agent": "nwplus-status-cutover-check",
@@ -26,8 +27,8 @@ async function requestText(url, fetchImpl, useGithubAuth = true) {
   return response.text();
 }
 
-async function requestJson(url, fetchImpl, useGithubAuth = true) {
-  return JSON.parse(await requestText(url, fetchImpl, useGithubAuth));
+async function requestJson(url, fetchImpl, options = {}) {
+  return JSON.parse(await requestText(url, fetchImpl, options));
 }
 
 async function sha256Hex(value) {
@@ -126,11 +127,11 @@ export async function verifyCutover({
     const detail = await requestJson(`${API_ORIGIN}/repos/${repository}/commits/${sha}`, fetchImpl);
     const changed = new Set((detail.files || []).map((file) => file.filename));
     if (!changed.has("history/monitoring.json") || !changed.has("history/response-times.json")) continue;
-    const summaryText = await requestText(`${RAW_ORIGIN}/${repository}/${sha}/history/summary.json`, fetchImpl);
+    const summaryText = await requestText(`${RAW_ORIGIN}/${repository}/${sha}/history/summary.json`, fetchImpl, { useGithubAuth: false });
     let summary;
     try { summary = JSON.parse(summaryText); } catch { continue; }
-    const monitoring = await requestJson(`${RAW_ORIGIN}/${repository}/${sha}/history/monitoring.json`, fetchImpl);
-    const responseHistory = await requestJson(`${RAW_ORIGIN}/${repository}/${sha}/history/response-times.json`, fetchImpl);
+    const monitoring = await requestJson(`${RAW_ORIGIN}/${repository}/${sha}/history/monitoring.json`, fetchImpl, { useGithubAuth: false });
+    const responseHistory = await requestJson(`${RAW_ORIGIN}/${repository}/${sha}/history/response-times.json`, fetchImpl, { useGithubAuth: false });
     if (!await validateMonitoring(monitoring, summary, await sha256Hex(summaryText), responseHistory, expectedSites, now)) continue;
     candidates.push({
       sha,
@@ -169,9 +170,9 @@ export async function verifyCutover({
   let deployedAvailabilityHistory;
   try {
     const [manifestText, responseHistoryText, availabilityHistoryText] = await Promise.all([
-      requestText(`${deployedBase}/monitoring.json`, fetchImpl, false),
-      requestText(`${deployedBase}/response-times.json`, fetchImpl, false),
-      requestText(`${deployedBase}/status-history.json`, fetchImpl, false),
+      requestText(`${deployedBase}/monitoring.json`, fetchImpl, { useGithubAuth: false }),
+      requestText(`${deployedBase}/response-times.json`, fetchImpl, { useGithubAuth: false }),
+      requestText(`${deployedBase}/status-history.json`, fetchImpl, { useGithubAuth: false }),
     ]);
     deployedManifest = JSON.parse(manifestText);
     deployedResponseHistory = JSON.parse(responseHistoryText);
