@@ -608,7 +608,66 @@ await replaceOnce("src/components/Summary.svelte", `      <span class={\`tag \${
       </span>`, `      <span class={\`tag \${monitorFresh ? summary.status : "unknown"}\`}>
         {monitorFresh ? summary.status : "unknown"}
       </span>`);
-await replaceOnce("src/components/Summary.svelte", "      <dd>{summary.time}{config.i18n.ms}</dd>", "      <dd>{summary.time === null ? \"Unknown\" : summary.time + config.i18n.ms}</dd>");
+await replaceOnce("src/components/Summary.svelte", "      <dd>{summary.time}{config.i18n.ms}</dd>", "      <dd>{summary.time == null ? \"Unknown\" : summary.time + config.i18n.ms}</dd>");
+await writeFile(join(site, "src/components/Graph.svelte"), `<script>
+  import Loading from "../components/Loading.svelte";
+  import { onMount } from "svelte";
+  import config from "../data/config.json";
+  import Line from "svelte-chartjs/src/Line.svelte";
+  import { handleError } from "../utils/createOctokit";
+
+  export let slug;
+  let loading = true;
+  let labels = [];
+  let data = [];
+  let width = 800;
+
+  onMount(async () => {
+    try {
+      const response = await fetch(config.path + "/response-times.json", { cache: "no-store" });
+      if (!response.ok) throw new Error("Response-time history unavailable");
+      const history = await response.json();
+      data = Array.isArray(history?.[slug])
+        ? history[slug].filter((value) => Number.isFinite(value)).slice(-28)
+        : [];
+      labels = data.map((_, index) => "Check " + (index + 1));
+    } catch (error) {
+      handleError(error);
+      data = [];
+      labels = [];
+    }
+    loading = false;
+  });
+</script>
+
+<section bind:clientWidth={width}>
+  {#if loading}
+    <Loading />
+  {:else if data.length}
+    <h2>{config.i18n.sevelDayResponseTime}</h2>
+    <Line
+      data={{
+        labels,
+        datasets: [
+          {
+            label: config.i18n.responseTimeMs,
+            backgroundColor: config.graphBackgroundColor || "#89e0cf",
+            borderColor: config.graphBorderColor || "#1abc9c",
+            data,
+          },
+        ],
+      }}
+      {width}
+      height={400}
+      options={{
+        responsive: true,
+        maintainAspectRatio: true,
+        scales: { xAxes: [{ display: false, gridLines: { display: false } }] },
+      }}
+    />
+  {/if}
+</section>
+`);
 await replaceOnce("src/routes/history/[number].svelte", '  import Graph from "../../components/Graph.svelte";\n', '  import Graph from "../../components/Graph.svelte";\n  import AvailabilityHistory from "../../components/AvailabilityHistory.svelte";\n');
 await replaceOnce("src/routes/history/[number].svelte", "<Summary {slug} />\n", "<Summary {slug} />\n<AvailabilityHistory {slug} />\n");
 // Background PNG generation is excluded; compact availability points are exported for the cards.

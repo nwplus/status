@@ -39,7 +39,6 @@ let fresh = true;
 let rateLimited = false;
 let missingSummary = false;
 let historyFixture = "valid";
-let commitsRequests = 0;
 let fixtureNow = Date.now();
 const hostileComment = '<img src=x onerror="window.statusPageXss=true">[click](javascript:alert(1))';
 let page;
@@ -64,17 +63,11 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await context.route("https://api.github.com/**", async (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname.endsWith("/commits")) commitsRequests++;
     let body = [];
     if (url.pathname.includes("/actions/workflows/")) {
       body = { workflow_runs: [{ status: "completed", conclusion: "success", updated_at: new Date(Date.now() - (fresh ? 60_000 : 3_600_000)).toISOString() }] };
     } else if (rateLimited) {
       await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ message: "API rate limit exceeded" }) }); return;
-    } else if (url.pathname.endsWith("/commits") && url.searchParams.get("path")?.startsWith("history/")) {
-      body = Array.from({ length: 8 }, (_, index) => {
-        const date = new Date(Date.parse("2026-12-03T00:00:00Z") + index * 60_000).toISOString();
-        return { created_at: date, commit: { message: `nwHacks website is up (200 in ${90 + index * 10}ms) [skip ci]`, committer: { date } } };
-      }).reverse();
     } else if (url.pathname.endsWith("/issues/1/comments")) {
       body = [{ id: 123, body: hostileComment, created_at: "2026-12-01T00:00:00Z", user: { login: 'test-user', html_url: 'javascript:alert(1)' }, html_url: 'javascript:alert(1)' }];
     } else if (url.pathname.endsWith("/issues/1")) {
@@ -129,7 +122,6 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("availability-link")), true);
   await page.locator(".sparkline-link").first().focus();
   assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("sparkline-link")), true);
-  assert.equal(commitsRequests, 0);
   assert.equal(new URL(await page.locator(".history-link").first().getAttribute("href")).pathname, "/history/hackathon-website");
   const desktopCards = await Promise.all([0, 1].map((index) => page.locator(".live-status article").nth(index).boundingBox()));
   assert.ok(desktopCards[0] && desktopCards[1]);
@@ -186,6 +178,12 @@ try {
   assert.equal(await page.locator(".availability-bar").count(), 1);
   assert.equal(await page.locator(".availability-segment").count(), 1);
   assert.equal(await page.locator(".sparkline").count(), 0);
+  await page.goto(`${origin}${prefix}/history/${config.sites[1].slug}`);
+  await page.getByRole("heading", { name: config.sites[1].name }).waitFor();
+  assert.equal(await page.locator("dl dd").nth(1).innerText(), "Unknown");
+  assert.equal(await page.getByText(/undefinedms/).count(), 0);
+  await page.goto(`${origin}${prefix}/`);
+  await page.getByText("Monitoring updates are delayed. Current availability is unknown; values below are last recorded.").waitFor();
   historyFixture = "malformed";
   await page.reload();
   await page.getByText("Monitoring checks completed recently.").waitFor();
