@@ -11,6 +11,10 @@ assert.equal(createHash("sha256").update(lockBytes.toString().replaceAll("\r\n",
 
 const workflowsDir = join(process.cwd(), ".github", "workflows");
 const files = (await readdir(workflowsDir)).filter((file) => file.endsWith(".yml") || file.endsWith(".yaml"));
+if (!files.includes("uptime.yml")) {
+  const { verifyCutover } = await import("./verify-cutover.mjs");
+  await verifyCutover();
+}
 const mutableRefs = [];
 const unreviewedRefs = [];
 const missingPermissions = [];
@@ -27,8 +31,6 @@ const reviewedRefs = new Map([
   ["actions/upload-artifact", "b7c566a772e6b6bfb58ed0dc250532a479d7789f"],
   ["actions/download-artifact", "37930b1c2abaa49bbe596cd826c3c89aef350131"],
 ]);
-
-if (files.includes("uptime.yml")) invalidPermissions.push("uptime.yml: GitHub must not own monitor refresh");
 
 for (const file of files) {
   const source = await readFile(join(workflowsDir, file), "utf8");
@@ -53,6 +55,9 @@ for (const file of files) {
     invalidPermissions.push(file);
   }
   const workflow = load(source);
+  if (file === "uptime.yml" && workflow.jobs.release?.if !== "vars.UPTIME_ENABLED != 'false' && github.ref == 'refs/heads/main'") {
+    invalidPermissions.push("uptime.yml: legacy writer must be explicitly fenced by UPTIME_ENABLED");
+  }
   const legacy = new Set(["site.yml", "graphs.yml", "setup.yml", "updates.yml", "update-template.yml", "response-time.yml", "summary.yml"]);
   if (legacy.has(file) && workflow.jobs.release.if !== "${{ false }}") {
     invalidPermissions.push(`${file}: unsafe upstream job must remain disabled`);

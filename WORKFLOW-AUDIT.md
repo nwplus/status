@@ -55,9 +55,12 @@ Actions or the public status repository.
 - [ ] Verify incident creation/recovery in an isolated controlled test; do not induce a real outage.
 - [ ] Deploy and verify the Grafana-backed Cloudflare publisher, including two consecutive Cron publications.
 
-The `setup`, `update-template`, `updates`, `graphs`, `summary`, `response-time`,
-old `site` and `uptime` jobs are disabled. The locked workflow only builds and
-publishes the static site when repository history changes. The external
+The `setup`, `update-template`, `updates`, `graphs`, `summary`, `response-time`
+and old `site` jobs are disabled. The `uptime` workflow remains only as a
+guarded rollback copy: its release job runs on `main` only when
+`UPTIME_ENABLED` is not `false`, and the cutover procedure sets that variable
+to `false` before the first Worker publication. The locked workflow only builds
+and publishes the static site when repository history changes. The external
 publisher must have a current result for every target before it writes a
 freshness record; the record binds the exact summary bytes by SHA-256. The page
 rechecks this record every minute. Summary generation preserves incident issues.

@@ -39,6 +39,7 @@ let fresh = true;
 let rateLimited = false;
 let missingSummary = false;
 let historyFixture = "valid";
+let commitsRequests = 0;
 let fixtureNow = Date.now();
 const hostileComment = '<img src=x onerror="window.statusPageXss=true">[click](javascript:alert(1))';
 let page;
@@ -63,6 +64,7 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await context.route("https://api.github.com/**", async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/commits")) commitsRequests++;
     let body = [];
     if (url.pathname.includes("/actions/workflows/")) {
       body = { workflow_runs: [{ status: "completed", conclusion: "success", updated_at: new Date(Date.now() - (fresh ? 60_000 : 3_600_000)).toISOString() }] };
@@ -122,6 +124,7 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("availability-link")), true);
   await page.locator(".sparkline-link").first().focus();
   assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("sparkline-link")), true);
+  assert.equal(commitsRequests, 0);
   assert.equal(new URL(await page.locator(".history-link").first().getAttribute("href")).pathname, "/history/hackathon-website");
   const desktopCards = await Promise.all([0, 1].map((index) => page.locator(".live-status article").nth(index).boundingBox()));
   assert.ok(desktopCards[0] && desktopCards[1]);
