@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { verifyCutover } from "./verify-cutover.mjs";
 
 const now = Date.parse("2026-12-03T23:00:00Z");
@@ -7,16 +8,19 @@ const commits = [
   { sha: "worker-new", commit: { committer: { date: "2026-12-03T22:55:00Z" } } },
   { sha: "worker-old", commit: { committer: { date: "2026-12-03T22:50:00Z" } } },
 ];
-const monitoring = (checkedAt, publisherWindowKey) => ({
+const summaryText = JSON.stringify([{ slug: "site-a", url: "https://example.invalid/a", status: "up" }]);
+const summarySha256 = createHash("sha256").update(summaryText).digest("hex");
+const monitoring = (checkedAt, publisherWindowKey, hash = summarySha256) => ({
   publisher: "grafana-cloud-status-publisher/v1",
   publisherVersion: 1,
   publisherWindowKey,
   checkedAt,
-  sites: [{ slug: "site-a", url: "https://example.invalid/a", status: "up" }],
+  summarySha256: hash,
+  sites: [{ slug: "site-a", url: "https://example.invalid/a", job: "job-a", probes: ["montreal"], status: "up", checkedAt }],
 });
 
 function response(body, status = 200) {
-  return { ok: status >= 200 && status < 300, status, async json() { return body; } };
+  return { ok: status >= 200 && status < 300, status, async json() { return body; }, async text() { return typeof body === "string" ? body : JSON.stringify(body); } };
 }
 
 test("cutover evidence requires two Worker publications and matching Pages builds", async () => {
@@ -31,6 +35,7 @@ test("cutover evidence requires two Worker publications and matching Pages build
     }
     if (url.hostname === "raw.githubusercontent.com" && url.pathname.endsWith("worker-new/history/monitoring.json")) return response(monitoring("2026-12-03T22:55:00Z", 2));
     if (url.hostname === "raw.githubusercontent.com" && url.pathname.endsWith("worker-old/history/monitoring.json")) return response(monitoring("2026-12-03T22:50:00Z", 1));
+    if (url.hostname === "raw.githubusercontent.com" && url.pathname.endsWith("/history/summary.json")) return response(summaryText);
     if (url.hostname === "raw.githubusercontent.com" && url.pathname.endsWith("/history/response-times.json")) return response({ "site-a": [120, 130] });
     if (url.hostname === "api.github.com" && url.pathname.endsWith("/actions/workflows/locked-site.yml/runs")) {
       return response({ workflow_runs: [{ conclusion: "success", head_sha: "worker-new" }, { conclusion: "success", head_sha: "worker-old" }] });
@@ -38,7 +43,7 @@ test("cutover evidence requires two Worker publications and matching Pages build
     throw new Error(`Unexpected request: ${url}`);
   };
 
-  const result = await verifyCutover({ fetchImpl, now });
+  const result = await verifyCutover({ fetchImpl, now, sites: [{ slug: "site-a", url: "https://example.invalid/a" }] });
   assert.equal(result.latest.sha, "worker-new");
   await assert.rejects(() => verifyCutover({ fetchImpl: async (input, options) => {
     const result = await fetchImpl(input, options);
@@ -46,5 +51,19 @@ test("cutover evidence requires two Worker publications and matching Pages build
       return response({ workflow_runs: [{ conclusion: "success", head_sha: "worker-new" }] });
     }
     return result;
-  }, now }), /successful locked Pages builds/);
+  }, now, sites: [{ slug: "site-a", url: "https://example.invalid/a" }] }), /successful locked Pages builds/);
+  await assert.rejects(() => verifyCutover({ fetchImpl: async (input, options) => {
+    const result = await fetchImpl(input, options);
+    if (new URL(input).pathname.endsWith("worker-new/history/monitoring.json")) {
+      return response(monitoring("2026-12-03T22:55:00Z", 2, "0".repeat(64)));
+    }
+    return result;
+  }, now, sites: [{ slug: "site-a", url: "https://example.invalid/a" }] }), /two recent Grafana Worker publications/);
+  await assert.rejects(() => verifyCutover({ fetchImpl: async (input, options) => {
+    const result = await fetchImpl(input, options);
+    if (new URL(input).pathname.endsWith("worker-new/history/monitoring.json")) {
+      return response(monitoring("2026-12-03T23:01:00Z", 2));
+    }
+    return result;
+  }, now, sites: [{ slug: "site-a", url: "https://example.invalid/a" }] }), /two recent Grafana Worker publications/);
 });

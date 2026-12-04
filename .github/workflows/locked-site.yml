@@ -2,7 +2,7 @@ name: Locked Site CI
 on:
   push:
     branches: [main]
-    paths: [".upptimerc.yml", "assets/**", "history/**", "locked-build/**", "scripts/**", ".github/workflows/locked-site.yml"]
+    paths: [".upptimerc.yml", "assets/**", "history/**", "locked-build/**", "scripts/**", ".github/workflows/locked-site.yml", ".github/workflows/uptime.yml"]
   schedule:
     - cron: "17 1 * * *"
   workflow_dispatch:

@@ -41,7 +41,8 @@ freshness record. Deployment requires a scoped GitHub App, a Grafana metrics
 token and two Cloudflare Worker secrets; no credentials belong in this
 repository. Before the first Worker publication, set the `UPTIME_ENABLED`
 Actions repository variable to `false` and verify scheduled `Uptime CI` is
-skipped; keep the workflow as a rollback copy. Do not remove the old GitHub
+skipped; the legacy workflow is fail-closed unless that variable is exactly
+`true`, and remains as a rollback copy. Do not remove the old GitHub
 writer until two real Cloudflare Cron publications and Pages builds have been
 verified. When integrating this branch, preserve the Worker-generated history
 files and rerun the locked build. Linux export and Chrome tests pass in both

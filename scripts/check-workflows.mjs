@@ -55,7 +55,7 @@ for (const file of files) {
     invalidPermissions.push(file);
   }
   const workflow = load(source);
-  if (file === "uptime.yml" && workflow.jobs.release?.if !== "vars.UPTIME_ENABLED != 'false' && github.ref == 'refs/heads/main'") {
+  if (file === "uptime.yml" && workflow.jobs.release?.if !== "vars.UPTIME_ENABLED == 'true' && github.ref == 'refs/heads/main'") {
     invalidPermissions.push("uptime.yml: legacy writer must be explicitly fenced by UPTIME_ENABLED");
   }
   const legacy = new Set(["site.yml", "graphs.yml", "setup.yml", "updates.yml", "update-template.yml", "response-time.yml", "summary.yml"]);
@@ -73,6 +73,11 @@ for (const file of files) {
   }
   if (file === "locked-site.yml") {
     if (!source.includes("history/**")) invalidPermissions.push("locked-site.yml must rebuild when history changes");
+    const triggers = workflow.on ?? workflow[true] ?? {};
+    const pushPaths = Array.isArray(triggers.push?.paths) ? triggers.push.paths : [];
+    if (!pushPaths.includes(".github/workflows/uptime.yml") && !pushPaths.includes(".github/workflows/**")) {
+      invalidPermissions.push("locked-site.yml must run when the rollback writer changes");
+    }
     if (workflow.permissions.contents !== "read" || workflow.jobs.build.permissions) invalidPermissions.push("Site build must inherit contents:read only");
     if (workflow.jobs.deploy.permissions.contents !== "write") invalidPermissions.push("Site deployment needs contents:write");
     const build = JSON.stringify(workflow.jobs.build);

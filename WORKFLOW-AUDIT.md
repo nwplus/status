@@ -58,7 +58,7 @@ Actions or the public status repository.
 The `setup`, `update-template`, `updates`, `graphs`, `summary`, `response-time`
 and old `site` jobs are disabled. The `uptime` workflow remains only as a
 guarded rollback copy: its release job runs on `main` only when
-`UPTIME_ENABLED` is not `false`, and the cutover procedure sets that variable
+`UPTIME_ENABLED` is exactly `true`, and the cutover procedure sets that variable
 to `false` before the first Worker publication. The locked workflow only builds
 and publishes the static site when repository history changes. The external
 publisher must have a current result for every target before it writes a
