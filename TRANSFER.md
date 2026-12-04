@@ -16,8 +16,9 @@ Current repository: `nwplus/status`, public. The organization created a new empt
 - [ ] Verify incident history at the custom domain. Keep this separate from certificate verification so a Pages redirect or cache issue cannot be mistaken for monitor-history validation.
 - [ ] Create a GitHub App installed only on `nwplus/status`, with the minimum contents read/write permission needed for the publisher.
 - [ ] Create a Grafana Cloud metrics-read token for the existing synthetic jobs; never reuse an application or Slack credential.
-- [ ] Deploy `platform/infra/monitoring/status-publisher` to Cloudflare Workers with its two secret values and documented non-secret variables, then run one real publication and confirm the resulting commit, Pages build, freshness record, response-time graphs and availability bars.
-- [ ] Confirm two consecutive Cloudflare Cron publications and their Pages builds before pushing or merging this branch, which removes the old GitHub monitor scheduler from the live default branch.
+- [ ] Set the `UPTIME_ENABLED` Actions repository variable to `false` and verify a scheduled `Uptime CI` run is skipped; keep the workflow file as a rollback copy during observation.
+- [ ] Deploy `platform/infra/monitoring/status-publisher` to Cloudflare Workers with its two secret values and documented non-secret variables, then run one real publication and confirm the resulting commit, Pages build, freshness record, response-time graphs and availability bars. The configured probe-label set must match every Grafana series before the first publication is accepted.
+- [ ] Confirm two consecutive Cloudflare Cron publications and their Pages builds before pushing or merging this branch, which removes the old GitHub monitor scheduler from the live default branch. Fetch the latest `main`, rebase this branch onto it, and resolve generated-file conflicts in favor of the fetched `main` side for `history/monitoring.json` and `history/response-times.json`—never the stale branch copies—then rerun the locked build and browser checks.
 - [ ] Verify incident history at the custom domain and recheck monitor results. Keep duplicate Slack alerts disabled while Grafana owns notifications.
 
 Use `nwplus.github.io` as the Pages DNS target once the site is ready. Never leave a dangling custom-domain record. No DNS change is performed by this checklist.

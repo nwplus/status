@@ -39,9 +39,13 @@ Grafana data is missing or stale and writes one atomic Git commit containing the
 summary, history, response-time points, structured availability history and
 freshness record. Deployment requires a scoped GitHub App, a Grafana metrics
 token and two Cloudflare Worker secrets; no credentials belong in this
-repository. Do not remove the old GitHub writer until two real Cloudflare Cron
-publications and Pages builds have been verified. Linux export and Chrome tests
-pass in both default Pages and custom-domain modes.
+repository. Before the first Worker publication, set the `UPTIME_ENABLED`
+Actions repository variable to `false` and verify scheduled `Uptime CI` is
+skipped; keep the workflow as a rollback copy. Do not remove the old GitHub
+writer until two real Cloudflare Cron publications and Pages builds have been
+verified. When integrating this branch, preserve the Worker-generated history
+files and rerun the locked build. Linux export and Chrome tests pass in both
+default Pages and custom-domain modes.
 Legacy template, dependency-update, graph-image and unlocked site jobs are
 disabled. Upstream regeneration must not replace these controls.
 
