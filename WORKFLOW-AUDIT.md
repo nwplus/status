@@ -68,8 +68,8 @@ runs, but this does not replace draining an active job. When enabled for
 rollback, its validator writes matching
 response/availability hashes and topology. The locked workflow only builds
 and publishes the static site when repository history changes. The one-time
-`Status Cutover Gate` performs the publication and deployed-artifact check only
-for the cleanup PR or manual dispatch; it is not part of the recurring Pages
+`Status Cutover Gate` runs from the guarded `Uptime CI` workflow when manually
+dispatched with `verify_cutover=true`; it is not part of the recurring Pages
 build. The external
 publisher must have a current result for every target before it writes a
 freshness record; the record binds the exact summary, response-history and

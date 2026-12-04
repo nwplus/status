@@ -16,7 +16,7 @@ const unreviewedRefs = [];
 const missingPermissions = [];
 const invalidPermissions = [];
 const manualOnlyWorkflows = new Set(["setup.yml", "update-template.yml", "updates.yml"]);
-const readOnlyWorkflows = new Set(["locked-site.yml", "cutover-gate.yml"]);
+const readOnlyWorkflows = new Set(["locked-site.yml"]);
 const reviewedRefs = new Map([
   ["actions/checkout", "d23441a48e516b6c34aea4fa41551a30e30af803"],
   ["actions/create-github-app-token", "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"],
@@ -79,9 +79,6 @@ for (const file of files) {
     if (workflow.jobs.deploy.permissions.contents !== "write") invalidPermissions.push("Site deployment needs contents:write");
     const build = JSON.stringify(workflow.jobs.build);
     if (/github\.token|secrets\./.test(build)) invalidPermissions.push("Site build must not receive credentials");
-  }
-  if (file === "cutover-gate.yml" && !source.includes("scripts/verify-cutover.mjs")) {
-    invalidPermissions.push("cutover-gate.yml must run the explicit cutover verifier");
   }
 }
 

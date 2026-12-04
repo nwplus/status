@@ -57,9 +57,9 @@ finished in Cloudflare logs, wait for the five-minute publication window to
 clear, then set `UPTIME_ENABLED=true` and dispatch the legacy workflow. When
 integrating this branch, preserve the Worker-generated history
 files and rerun the locked build. Linux export and Chrome tests pass in both
-default Pages and custom-domain modes. The one-time `Status Cutover Gate` runs
-the GitHub publication and deployed-artifact verifier only for the cleanup PR or
-manual dispatch; ordinary locked Pages builds do not call that API verifier.
+default Pages and custom-domain modes. The one-time `Status Cutover Gate` is the
+guarded `Uptime CI` workflow's manual dispatch with `verify_cutover=true`;
+ordinary locked Pages builds do not call that API verifier.
 Legacy template, dependency-update, graph-image and unlocked site jobs are
 disabled. Upstream regeneration must not replace these controls.
 
