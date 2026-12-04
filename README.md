@@ -40,12 +40,19 @@ summary, history, response-time points, structured availability history and
 freshness record. Deployment requires a scoped GitHub App, a Grafana metrics
 token and two Cloudflare Worker secrets; no credentials belong in this
 repository. Before the first Worker publication, set the `UPTIME_ENABLED`
-Actions repository variable to `false` and verify scheduled `Uptime CI` is
-skipped; the legacy workflow is fail-closed unless that variable is exactly
-`true`, and remains as a rollback copy that writes the same validated, hash-bound
-history contract when enabled. Do not remove the old GitHub
+Actions repository variable to `false`, cancel every queued or in-progress
+`Uptime CI` run, and verify the Actions run list is drained before enabling the
+Worker. A skipped future run is not drain evidence. The legacy workflow also
+re-reads the variable immediately before checking and immediately before its
+commit, but the drain is still required because a variable change cannot cancel
+an already-running process. The workflow is fail-closed unless that variable is
+exactly `true`, and remains as a rollback copy that writes the same validated,
+hash-bound history contract when enabled. Do not remove the old GitHub
 writer until two real Cloudflare Cron publications and Pages builds have been
-verified. When integrating this branch, preserve the Worker-generated history
+verified. For rollback, disable the Worker, confirm its last invocation has
+finished in Cloudflare logs, wait for the five-minute publication window to
+clear, then set `UPTIME_ENABLED=true` and dispatch the legacy workflow. When
+integrating this branch, preserve the Worker-generated history
 files and rerun the locked build. Linux export and Chrome tests pass in both
 default Pages and custom-domain modes. The one-time `Status Cutover Gate` runs
 the GitHub publication and deployed-artifact verifier only for the cleanup PR or

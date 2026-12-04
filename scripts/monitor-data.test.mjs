@@ -116,7 +116,7 @@ test("validation rejects a successful action that left one target's old data", a
   await writeFile(join(dir, "history/summary.json"), raw);
   const start = new Date(Date.now() - 10_000).toISOString();
   for (const [index, site] of config.sites.entries()) {
-    await writeFile(join(dir, `history/${site.slug}.yml`), `url: ${site.url}\nstatus: up\nlastUpdated: ${new Date(Date.now() - (index ? 3_600_000 : 1_000)).toISOString()}\n`);
+    await writeFile(join(dir, `history/${site.slug}.yml`), `url: ${site.url}\nstatus: up\nresponseTime: 100\nlastUpdated: ${new Date(Date.now() - (index ? 3_600_000 : 1_000)).toISOString()}\n`);
   }
   const validator = fileURLToPath(new URL("./validate-monitor.mjs", import.meta.url));
   const result = spawnSync(process.execPath, [validator], { cwd: dir, env: { ...process.env, MONITOR_STARTED_AT: start }, encoding: "utf8" });
@@ -132,8 +132,8 @@ test("legacy rollback validation emits the compatible hash-bound contract", asyn
   const checkedAt = new Date(Date.now() - 1_000).toISOString();
   const legacySummary = config.sites.map((site, index) => ({ ...site, status: "up", time: 120 + index }));
   await writeFile(join(dir, "history/summary.json"), JSON.stringify(legacySummary));
-  for (const site of config.sites) {
-    await writeFile(join(dir, `history/${site.slug}.yml`), `url: ${site.url}\nstatus: up\nlastUpdated: ${checkedAt}\n`);
+  for (const [index, site] of config.sites.entries()) {
+    await writeFile(join(dir, `history/${site.slug}.yml`), `url: ${site.url}\nstatus: up\nresponseTime: ${1000 + index}\nlastUpdated: ${checkedAt}\n`);
   }
   const validator = fileURLToPath(new URL("./validate-monitor.mjs", import.meta.url));
   const result = spawnSync(process.execPath, [validator], { cwd: dir, env: { ...process.env, MONITOR_STARTED_AT: new Date(Date.now() - 10_000).toISOString() }, encoding: "utf8" });
@@ -142,7 +142,7 @@ test("legacy rollback validation emits the compatible hash-bound contract", asyn
   const responseHistory = JSON.parse(await readFile(join(dir, "history/response-times.json"), "utf8"));
   assert.equal(record.publisher, "upptime-legacy-fallback/v1");
   assert.equal(record.sites[0].job, "job-a");
-  assert.deepEqual(responseHistory, { "site-a": [120], "site-b": [121] });
+  assert.deepEqual(responseHistory, { "site-a": [1000], "site-b": [1001] });
   assert.equal(record.responseHistorySha256, createHash("sha256").update(JSON.stringify(responseHistory)).digest("hex"));
   assert.equal(record.availabilityHistorySha256, createHash("sha256").update(JSON.stringify(record.availabilityHistory)).digest("hex"));
 });
@@ -159,8 +159,8 @@ test("legacy rollback canonicalizes history keys when status sites are reordered
   const checkedAt = new Date(Date.now() - 1_000).toISOString();
   const legacySummary = reversedConfig.sites.map((site, index) => ({ ...site, status: "up", time: 120 + index }));
   await writeFile(join(dir, "history/summary.json"), JSON.stringify(legacySummary));
-  for (const site of reversedConfig.sites) {
-    await writeFile(join(dir, `history/${site.slug}.yml`), `url: ${site.url}\nstatus: up\nlastUpdated: ${checkedAt}\n`);
+  for (const [index, site] of reversedConfig.sites.entries()) {
+    await writeFile(join(dir, `history/${site.slug}.yml`), `url: ${site.url}\nstatus: up\nresponseTime: ${2000 + index}\nlastUpdated: ${checkedAt}\n`);
   }
   const validator = fileURLToPath(new URL("./validate-monitor.mjs", import.meta.url));
   const result = spawnSync(process.execPath, [validator], { cwd: dir, env: { ...process.env, MONITOR_STARTED_AT: new Date(Date.now() - 10_000).toISOString() }, encoding: "utf8" });
@@ -168,7 +168,7 @@ test("legacy rollback canonicalizes history keys when status sites are reordered
   const record = JSON.parse(await readFile(join(dir, "history/monitoring.json"), "utf8"));
   const responseHistory = JSON.parse(await readFile(join(dir, "history/response-times.json"), "utf8"));
   assert.deepEqual(Object.keys(responseHistory), ["site-a", "site-b"]);
-  assert.deepEqual(responseHistory, { "site-a": [121], "site-b": [120] });
+  assert.deepEqual(responseHistory, { "site-a": [2001], "site-b": [2000] });
   assert.deepEqual(Object.keys(record.availabilityHistory), ["site-a", "site-b"]);
   assert.equal(record.responseHistorySha256, createHash("sha256").update(JSON.stringify(responseHistory)).digest("hex"));
 });

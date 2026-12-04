@@ -23,6 +23,7 @@ for (const entry of config.monitoring?.sites || []) {
 assert.equal(topology.size, config.sites.length);
 
 const sites = [];
+const responseTimes = new Map();
 for (const site of config.sites) {
   assert.match(site.slug, /^[a-z0-9-]+$/);
   const history = await readFile(`history/${site.slug}.yml`, "utf8");
@@ -39,6 +40,9 @@ for (const site of config.sites) {
   assert.equal(entries[0].status, fields.status);
   const configured = topology.get(site.slug);
   assert.ok(configured, `Missing monitoring topology for ${site.slug}`);
+  const responseTime = Number(fields.responseTime);
+  assert.ok(Number.isFinite(responseTime) && responseTime >= 0, `Missing current response time for ${site.slug}`);
+  responseTimes.set(site.slug, responseTime);
   sites.push({ slug: site.slug, url: site.url, job: configured.job, probes: configured.probes, status: fields.status, checkedAt: fields.lastUpdated });
 }
 
@@ -55,9 +59,7 @@ const responseHistory = Object.fromEntries(orderedSites.map((site) => {
   const previous = Array.isArray(previousResponseHistory?.[site.slug])
     ? previousResponseHistory[site.slug].filter((value) => Number.isFinite(value)).slice(-(MAX_HISTORY_POINTS - 1))
     : [];
-  const current = summary.find((entry) => entry.slug === site.slug)?.time;
-  assert.ok(Number.isFinite(current) && current >= 0, `Missing current response time for ${site.slug}`);
-  return [site.slug, [...previous, current]];
+  return [site.slug, [...previous, responseTimes.get(site.slug)]];
 }));
 
 const previousMonitoring = await readJsonIfPresent("history/monitoring.json", {});

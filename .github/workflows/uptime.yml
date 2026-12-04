@@ -25,6 +25,7 @@ concurrency:
   group: ${{ github.repository }}-${{ github.head_ref || github.ref_name }}-upptime
   cancel-in-progress: false
 permissions:
+  actions: read
   contents: write
   issues: write
 jobs:
@@ -45,7 +46,21 @@ jobs:
       - name: Record check start
         id: start
         run: node -e "console.log('timestamp=' + new Date().toISOString())" >> "$GITHUB_OUTPUT"
+      - name: Re-check legacy writer fence before monitoring
+        id: preflight_fence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          value="$(gh api --silent "repos/${GH_REPO}/actions/variables/UPTIME_ENABLED" --jq '.value // empty' 2>/dev/null || true)"
+          if [ "$value" != "true" ]; then
+            echo "UPTIME_ENABLED is no longer true; stopping this queued run before it checks or publishes."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
       - name: Check endpoint status
+        if: steps.preflight_fence.outputs.enabled == 'true'
         uses: upptime/uptime-monitor@74f0683383384927e064d76a5f21f340d6af36fc
         with:
           command: "response-time"
@@ -54,6 +69,7 @@ jobs:
           # Configure the secret allowlist in .upptimerc.yml; do not edit this workflow directly.
           SECRETS_CONTEXT: '{}'
       - name: Refresh summary from current check results
+        if: steps.preflight_fence.outputs.enabled == 'true'
         uses: upptime/uptime-monitor@74f0683383384927e064d76a5f21f340d6af36fc
         with:
           command: readme
@@ -61,10 +77,26 @@ jobs:
           GH_PAT: ${{ github.token }}
           SECRETS_CONTEXT: '{}'
       - name: Validate every target before publishing freshness
+        if: steps.preflight_fence.outputs.enabled == 'true'
         run: node scripts/validate-monitor.mjs
         env:
           MONITOR_STARTED_AT: ${{ steps.start.outputs.timestamp }}
+      - name: Re-check legacy writer fence before commit
+        id: publish_fence
+        if: steps.preflight_fence.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          value="$(gh api --silent "repos/${GH_REPO}/actions/variables/UPTIME_ENABLED" --jq '.value // empty' 2>/dev/null || true)"
+          if [ "$value" != "true" ]; then
+            echo "UPTIME_ENABLED is no longer true; stopping before the legacy writer can commit."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
       - name: Publish validated freshness record
+        if: steps.publish_fence.outputs.enabled == 'true'
         run: |
           git add history README.md
           git commit -m "chore: record validated monitor results"
