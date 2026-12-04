@@ -1,4 +1,6 @@
 export const MONITOR_PUBLISHER = "grafana-cloud-status-publisher/v1";
+const LEGACY_MONITOR_PUBLISHER = "upptime-legacy-fallback/v1";
+const TRUSTED_MONITOR_PUBLISHERS = new Set([MONITOR_PUBLISHER, LEGACY_MONITOR_PUBLISHER]);
 const MAX_STATUS_AGE_MS = 20 * 60 * 1000;
 
 async function sha256Hex(value) {
@@ -56,7 +58,7 @@ function publicSiteBase(config) {
 }
 
 export async function isSummaryFresh(config, summaryText, heartbeat, staticArtifacts = {}, now = Date.now()) {
-  if (heartbeat?.publisher !== MONITOR_PUBLISHER || heartbeat.publisherVersion !== 1 || !Number.isInteger(heartbeat.publisherWindowKey)) return false;
+  if (!TRUSTED_MONITOR_PUBLISHERS.has(heartbeat?.publisher) || heartbeat.publisherVersion !== 1 || !Number.isInteger(heartbeat.publisherWindowKey)) return false;
   const expectedTopology = topology(config);
   if (!expectedTopology) return false;
   const heartbeatTime = Date.parse(heartbeat?.checkedAt || "");
@@ -67,7 +69,7 @@ export async function isSummaryFresh(config, summaryText, heartbeat, staticArtif
       !validHash(heartbeat.responseHistorySha256) || !validHash(heartbeat.availabilityHistorySha256)) return false;
 
   const manifest = staticArtifacts.manifest;
-  if (!manifest || manifest.publisher !== MONITOR_PUBLISHER || manifest.publisherVersion !== 1 ||
+  if (!manifest || manifest.publisher !== heartbeat.publisher || manifest.publisherVersion !== 1 ||
       manifest.publisherWindowKey !== heartbeat.publisherWindowKey ||
       manifest.summarySha256 !== heartbeat.summarySha256 ||
       manifest.responseHistorySha256 !== heartbeat.responseHistorySha256 ||

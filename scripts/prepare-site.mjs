@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 
 export const siteCommit = "7a5549f935bf73be827fe42b9bfe3bd61101ebbb";
+const TRUSTED_MONITOR_PUBLISHERS = new Set(["grafana-cloud-status-publisher/v1", "upptime-legacy-fallback/v1"]);
 const root = process.cwd();
 const site = resolve(root, process.env.STATUS_SITE_ROOT || ".build/status-page");
 const head = execFileSync("git", ["-C", site, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -101,7 +102,7 @@ function validHash(value) {
 async function loadMonitoringManifest() {
   try {
     const record = JSON.parse(await readFile(join(root, "history/monitoring.json"), "utf8"));
-    if (record?.publisher !== "grafana-cloud-status-publisher/v1" || record.publisherVersion !== 1 ||
+    if (!TRUSTED_MONITOR_PUBLISHERS.has(record?.publisher) || record.publisherVersion !== 1 ||
         !Number.isInteger(record.publisherWindowKey) || !validHash(record.summarySha256) ||
         !validHash(record.responseHistorySha256) || !validHash(record.availabilityHistorySha256)) return {};
     const summaryText = await readFile(join(root, "history/summary.json"), "utf8");

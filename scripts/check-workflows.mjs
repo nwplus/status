@@ -11,15 +11,12 @@ assert.equal(createHash("sha256").update(lockBytes.toString().replaceAll("\r\n",
 
 const workflowsDir = join(process.cwd(), ".github", "workflows");
 const files = (await readdir(workflowsDir)).filter((file) => file.endsWith(".yml") || file.endsWith(".yaml"));
-if (!files.includes("uptime.yml")) {
-  const { verifyCutover } = await import("./verify-cutover.mjs");
-  await verifyCutover();
-}
 const mutableRefs = [];
 const unreviewedRefs = [];
 const missingPermissions = [];
 const invalidPermissions = [];
 const manualOnlyWorkflows = new Set(["setup.yml", "update-template.yml", "updates.yml"]);
+const readOnlyWorkflows = new Set(["locked-site.yml", "cutover-gate.yml"]);
 const reviewedRefs = new Map([
   ["actions/checkout", "d23441a48e516b6c34aea4fa41551a30e30af803"],
   ["actions/create-github-app-token", "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"],
@@ -41,7 +38,7 @@ for (const file of files) {
   }
 
   const permissions = source.match(/^permissions:\r?\n((?:  .*\r?\n?)*)/m)?.[1] ?? "";
-  if (file !== "locked-site.yml" && !permissions.includes("  contents: write")) missingPermissions.push(`${file}: contents: write`);
+  if (!readOnlyWorkflows.has(file) && !permissions.includes("  contents: write")) missingPermissions.push(`${file}: contents: write`);
   if (file === "setup.yml" && !permissions.includes("  actions: write")) {
     missingPermissions.push(`${file}: actions: write`);
   }
@@ -82,6 +79,9 @@ for (const file of files) {
     if (workflow.jobs.deploy.permissions.contents !== "write") invalidPermissions.push("Site deployment needs contents:write");
     const build = JSON.stringify(workflow.jobs.build);
     if (/github\.token|secrets\./.test(build)) invalidPermissions.push("Site build must not receive credentials");
+  }
+  if (file === "cutover-gate.yml" && !source.includes("scripts/verify-cutover.mjs")) {
+    invalidPermissions.push("cutover-gate.yml must run the explicit cutover verifier");
   }
 }
 

@@ -2,7 +2,7 @@ name: Locked Site CI
 on:
   push:
     branches: [main]
-    paths: [".upptimerc.yml", "assets/**", "history/**", "locked-build/**", "scripts/**", ".github/workflows/locked-site.yml", ".github/workflows/uptime.yml"]
+    paths: [".upptimerc.yml", "assets/**", "history/**", "locked-build/**", "scripts/**", ".github/workflows/**"]
   schedule:
     - cron: "17 1 * * *"
   workflow_dispatch:
@@ -38,7 +38,7 @@ jobs:
         working-directory: .build/status-page
         run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node scripts/check-workflows.mjs
-      - run: node --test scripts/monitor-data.test.mjs
+      - run: node --test scripts/monitor-data.test.mjs scripts/verify-cutover.test.mjs
       - name: Export official Upptime site
         working-directory: .build/status-page
         run: npm run export

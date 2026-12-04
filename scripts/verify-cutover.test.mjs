@@ -28,6 +28,20 @@ const monitoring = (checkedAt, publisherWindowKey, hash = summarySha256) => {
   };
 };
 
+const latestMonitoring = monitoring("2026-12-03T22:55:00Z", 2);
+const publicArtifacts = {
+  manifest: {
+    publisher: latestMonitoring.publisher,
+    publisherVersion: latestMonitoring.publisherVersion,
+    publisherWindowKey: latestMonitoring.publisherWindowKey,
+    summarySha256: latestMonitoring.summarySha256,
+    responseHistorySha256: latestMonitoring.responseHistorySha256,
+    availabilityHistorySha256: latestMonitoring.availabilityHistorySha256,
+  },
+  responseHistory,
+  availabilityHistory: latestMonitoring.availabilityHistory,
+};
+
 function response(body, status = 200) {
   return { ok: status >= 200 && status < 300, status, async json() { return body; }, async text() { return typeof body === "string" ? body : JSON.stringify(body); } };
 }
@@ -49,10 +63,13 @@ test("cutover evidence requires two Worker publications and matching Pages build
     if (url.hostname === "api.github.com" && url.pathname.endsWith("/actions/workflows/locked-site.yml/runs")) {
       return response({ workflow_runs: [{ conclusion: "success", head_sha: "worker-new" }, { conclusion: "success", head_sha: "worker-old" }] });
     }
+    if (url.hostname === "status.example.com" && url.pathname.endsWith("/monitoring.json")) return response(publicArtifacts.manifest);
+    if (url.hostname === "status.example.com" && url.pathname.endsWith("/response-times.json")) return response(publicArtifacts.responseHistory);
+    if (url.hostname === "status.example.com" && url.pathname.endsWith("/status-history.json")) return response(publicArtifacts.availabilityHistory);
     throw new Error(`Unexpected request: ${url}`);
   };
 
-  const result = await verifyCutover({ fetchImpl, now, sites: expectedSites });
+  const result = await verifyCutover({ fetchImpl, now, sites: expectedSites, publicBase: "https://status.example.com" });
   assert.equal(result.latest.sha, "worker-new");
   await assert.rejects(() => verifyCutover({ fetchImpl: async (input, options) => {
     const result = await fetchImpl(input, options);
@@ -60,21 +77,21 @@ test("cutover evidence requires two Worker publications and matching Pages build
       return response({ workflow_runs: [{ conclusion: "success", head_sha: "worker-new" }] });
     }
     return result;
-  }, now, sites: expectedSites }), /successful locked Pages builds/);
+  }, now, sites: expectedSites, publicBase: "https://status.example.com" }), /successful locked Pages builds/);
   await assert.rejects(() => verifyCutover({ fetchImpl: async (input, options) => {
     const result = await fetchImpl(input, options);
     if (new URL(input).pathname.endsWith("worker-new/history/monitoring.json")) {
       return response(monitoring("2026-12-03T22:55:00Z", 2, "0".repeat(64)));
     }
     return result;
-  }, now, sites: expectedSites }), /two recent Grafana Worker publications/);
+  }, now, sites: expectedSites, publicBase: "https://status.example.com" }), /two recent Grafana Worker publications/);
   await assert.rejects(() => verifyCutover({ fetchImpl: async (input, options) => {
     const result = await fetchImpl(input, options);
     if (new URL(input).pathname.endsWith("worker-new/history/monitoring.json")) {
       return response(monitoring("2026-12-03T23:01:00Z", 2));
     }
     return result;
-  }, now, sites: expectedSites }), /two recent Grafana Worker publications/);
+  }, now, sites: expectedSites, publicBase: "https://status.example.com" }), /two recent Grafana Worker publications/);
   await assert.rejects(() => verifyCutover({ fetchImpl: async (input, options) => {
     const result = await fetchImpl(input, options);
     if (new URL(input).pathname.endsWith("worker-new/history/monitoring.json")) {
@@ -83,5 +100,12 @@ test("cutover evidence requires two Worker publications and matching Pages build
       return response(invalid);
     }
     return result;
-  }, now, sites: expectedSites }), /two recent Grafana Worker publications/);
+  }, now, sites: expectedSites, publicBase: "https://status.example.com" }), /two recent Grafana Worker publications/);
+  await assert.rejects(() => verifyCutover({ fetchImpl: async (input, options) => {
+    const url = new URL(input);
+    if (url.hostname === "status.example.com" && url.pathname.endsWith("/monitoring.json")) {
+      return response({ ...publicArtifacts.manifest, publisherWindowKey: 1 });
+    }
+    return fetchImpl(input, options);
+  }, now, sites: expectedSites, publicBase: "https://status.example.com" }), /deployed Pages artifact/);
 });

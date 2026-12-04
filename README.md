@@ -42,11 +42,14 @@ token and two Cloudflare Worker secrets; no credentials belong in this
 repository. Before the first Worker publication, set the `UPTIME_ENABLED`
 Actions repository variable to `false` and verify scheduled `Uptime CI` is
 skipped; the legacy workflow is fail-closed unless that variable is exactly
-`true`, and remains as a rollback copy. Do not remove the old GitHub
+`true`, and remains as a rollback copy that writes the same validated, hash-bound
+history contract when enabled. Do not remove the old GitHub
 writer until two real Cloudflare Cron publications and Pages builds have been
 verified. When integrating this branch, preserve the Worker-generated history
 files and rerun the locked build. Linux export and Chrome tests pass in both
-default Pages and custom-domain modes.
+default Pages and custom-domain modes. The one-time `Status Cutover Gate` runs
+the GitHub publication and deployed-artifact verifier only for the cleanup PR or
+manual dispatch; ordinary locked Pages builds do not call that API verifier.
 Legacy template, dependency-update, graph-image and unlocked site jobs are
 disabled. Upstream regeneration must not replace these controls.
 

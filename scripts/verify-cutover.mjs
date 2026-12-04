@@ -13,16 +13,21 @@ function repositoryParts(repository) {
   return match;
 }
 
-async function requestText(url, fetchImpl) {
+async function requestText(url, fetchImpl, useGithubAuth = true) {
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
   const response = await fetchImpl(url, {
-    headers: { Accept: "application/vnd.github+json", "User-Agent": "nwplus-status-cutover-check" },
+    headers: {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "nwplus-status-cutover-check",
+      ...(useGithubAuth && token ? { Authorization: `Bearer ${token}` } : {}),
+    },
   });
   if (!response.ok) throw new Error(`Cutover verification request failed with HTTP ${response.status}: ${url}`);
   return response.text();
 }
 
-async function requestJson(url, fetchImpl) {
-  return JSON.parse(await requestText(url, fetchImpl));
+async function requestJson(url, fetchImpl, useGithubAuth = true) {
+  return JSON.parse(await requestText(url, fetchImpl, useGithubAuth));
 }
 
 async function sha256Hex(value) {
@@ -43,6 +48,14 @@ async function configuredSites(path = ".upptimerc.yml") {
   }
   if (topology.size !== config.sites.length || config.sites.some((site) => !topology.has(site.slug))) throw new Error("Status config has incomplete monitoring topology");
   return config.sites.map(({ slug, url }) => ({ slug, url, ...topology.get(slug) }));
+}
+
+function publicSiteBase(config) {
+  const statusWebsite = config["status-website"] || {};
+  const prefix = String(statusWebsite.baseUrl || "").replace(/\/$/, "");
+  return statusWebsite.cname
+    ? `https://${statusWebsite.cname}${prefix}`
+    : `https://${config.owner}.github.io/${config.repo}${prefix}`;
 }
 
 function sameProbeSet(actual, expected) {
@@ -94,8 +107,10 @@ export async function verifyCutover({
   now = Date.now(),
   fetchImpl = fetch,
   sites = null,
+  publicBase = null,
 } = {}) {
   repositoryParts(repository);
+  const config = JSON.parse(await readFile(".upptimerc.yml", "utf8"));
   const expectedSites = sites || await configuredSites();
   const commitsUrl = new URL(`${API_ORIGIN}/repos/${repository}/commits`);
   commitsUrl.searchParams.set("path", "history/monitoring.json");
@@ -122,6 +137,11 @@ export async function verifyCutover({
       checkedAt: Date.parse(monitoring.checkedAt),
       windowKey: monitoring.publisherWindowKey,
       commitAt: Date.parse(commit.commit?.committer?.date || commit.commit?.author?.date || ""),
+      publisher: monitoring.publisher,
+      publisherVersion: monitoring.publisherVersion,
+      summarySha256: monitoring.summarySha256,
+      responseHistorySha256: monitoring.responseHistorySha256,
+      availabilityHistorySha256: monitoring.availabilityHistorySha256,
     });
   }
 
@@ -141,6 +161,36 @@ export async function verifyCutover({
   const successfulRuns = new Set((runs.workflow_runs || []).filter((run) => run.conclusion === "success").map((run) => run.head_sha));
   if (!successfulRuns.has(latest.sha) || !successfulRuns.has(previous.sha)) {
     throw new Error("Cutover requires successful locked Pages builds for both Worker publications");
+  }
+
+  const deployedBase = publicBase || publicSiteBase(config);
+  let deployedManifest;
+  let deployedResponseHistory;
+  let deployedAvailabilityHistory;
+  try {
+    const [manifestText, responseHistoryText, availabilityHistoryText] = await Promise.all([
+      requestText(`${deployedBase}/monitoring.json`, fetchImpl, false),
+      requestText(`${deployedBase}/response-times.json`, fetchImpl, false),
+      requestText(`${deployedBase}/status-history.json`, fetchImpl, false),
+    ]);
+    deployedManifest = JSON.parse(manifestText);
+    deployedResponseHistory = JSON.parse(responseHistoryText);
+    deployedAvailabilityHistory = JSON.parse(availabilityHistoryText);
+    if (await sha256Hex(responseHistoryText) !== latest.responseHistorySha256 ||
+        await sha256Hex(availabilityHistoryText) !== latest.availabilityHistorySha256 ||
+        deployedManifest?.publisher !== latest.publisher ||
+        deployedManifest?.publisherVersion !== latest.publisherVersion ||
+        deployedManifest?.publisherWindowKey !== latest.windowKey ||
+        deployedManifest?.summarySha256 !== latest.summarySha256 ||
+        deployedManifest?.responseHistorySha256 !== latest.responseHistorySha256 ||
+        deployedManifest?.availabilityHistorySha256 !== latest.availabilityHistorySha256 ||
+        !deployedResponseHistory || typeof deployedResponseHistory !== "object" || Array.isArray(deployedResponseHistory) ||
+        !deployedAvailabilityHistory || typeof deployedAvailabilityHistory !== "object" || Array.isArray(deployedAvailabilityHistory) ||
+        expectedSites.some((site) => !Array.isArray(deployedResponseHistory[site.slug]) || !Array.isArray(deployedAvailabilityHistory[site.slug]))) {
+      throw new Error("deployed artifact content does not match the latest Worker publication");
+    }
+  } catch (error) {
+    throw new Error(`Cutover requires a matching deployed Pages artifact: ${error.message}`);
   }
 
   console.log(`Cutover evidence verified: Worker publications ${previous.sha.slice(0, 7)} and ${latest.sha.slice(0, 7)} with matching Pages builds.`);

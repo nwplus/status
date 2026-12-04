@@ -11,7 +11,22 @@ const dir = resolve(".build/status-page/__sapper__/export");
 const config = JSON.parse(await readFile(".upptimerc.yml", "utf8"));
 const statusHistory = JSON.parse(await readFile(join(dir, "status-history.json"), "utf8"));
 const responseHistory = JSON.parse(await readFile(join(dir, "response-times.json"), "utf8"));
-const monitoringHistory = JSON.parse(await readFile("history/monitoring.json", "utf8")).availabilityHistory;
+const monitoringRecord = JSON.parse(await readFile("history/monitoring.json", "utf8"));
+const exportedManifest = JSON.parse(await readFile(join(dir, "monitoring.json"), "utf8"));
+const trustedPublisher = ["grafana-cloud-status-publisher/v1", "upptime-legacy-fallback/v1"].includes(monitoringRecord.publisher);
+if (trustedPublisher && monitoringRecord.publisherVersion === 1 && Number.isInteger(monitoringRecord.publisherWindowKey)) {
+  assert.deepEqual(exportedManifest, {
+    publisher: monitoringRecord.publisher,
+    publisherVersion: monitoringRecord.publisherVersion,
+    publisherWindowKey: monitoringRecord.publisherWindowKey,
+    summarySha256: monitoringRecord.summarySha256,
+    responseHistorySha256: monitoringRecord.responseHistorySha256,
+    availabilityHistorySha256: monitoringRecord.availabilityHistorySha256,
+  });
+} else {
+  assert.deepEqual(exportedManifest, {});
+}
+const monitoringHistory = monitoringRecord.availabilityHistory;
 assert.deepEqual(statusHistory, monitoringHistory);
 const availabilityHistoryText = JSON.stringify(statusHistory);
 const responseHistoryText = JSON.stringify(responseHistory);

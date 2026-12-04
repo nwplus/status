@@ -95,10 +95,12 @@ test("freshness rejects impossible check ordering and mismatched page history", 
   assert.equal(await isSummaryFresh(config, raw, heartbeat(), wrongManifest, now), false);
 });
 
-test("freshness rejects legacy or non-Grafana publishers", async () => {
+test("freshness accepts the validated rollback publisher and rejects unknown publishers", async () => {
   const legacy = heartbeat();
-  delete legacy.publisher;
-  assert.equal(await isSummaryFresh(config, raw, legacy, artifacts(), now), false);
+  legacy.publisher = "upptime-legacy-fallback/v1";
+  const legacyArtifacts = artifacts();
+  legacyArtifacts.manifest.publisher = legacy.publisher;
+  assert.equal(await isSummaryFresh(config, raw, legacy, legacyArtifacts, now), true);
   const wrong = heartbeat();
   wrong.publisher = "github-actions";
   assert.equal(await isSummaryFresh(config, raw, wrong, artifacts(), now), false);
@@ -121,4 +123,26 @@ test("validation rejects a successful action that left one target's old data", a
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Missing current-run result/);
   await assert.rejects(readFile(join(dir, "history/monitoring.json")), { code: "ENOENT" });
+});
+
+test("legacy rollback validation emits the compatible hash-bound contract", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "nwplus-legacy-monitor-test-"));
+  await mkdir(join(dir, "history"));
+  await writeFile(join(dir, ".upptimerc.yml"), JSON.stringify(config));
+  const checkedAt = new Date(Date.now() - 1_000).toISOString();
+  const legacySummary = config.sites.map((site, index) => ({ ...site, status: "up", time: 120 + index }));
+  await writeFile(join(dir, "history/summary.json"), JSON.stringify(legacySummary));
+  for (const site of config.sites) {
+    await writeFile(join(dir, `history/${site.slug}.yml`), `url: ${site.url}\nstatus: up\nlastUpdated: ${checkedAt}\n`);
+  }
+  const validator = fileURLToPath(new URL("./validate-monitor.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [validator], { cwd: dir, env: { ...process.env, MONITOR_STARTED_AT: new Date(Date.now() - 10_000).toISOString() }, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const record = JSON.parse(await readFile(join(dir, "history/monitoring.json"), "utf8"));
+  const responseHistory = JSON.parse(await readFile(join(dir, "history/response-times.json"), "utf8"));
+  assert.equal(record.publisher, "upptime-legacy-fallback/v1");
+  assert.equal(record.sites[0].job, "job-a");
+  assert.deepEqual(responseHistory, { "site-a": [120], "site-b": [121] });
+  assert.equal(record.responseHistorySha256, createHash("sha256").update(JSON.stringify(responseHistory)).digest("hex"));
+  assert.equal(record.availabilityHistorySha256, createHash("sha256").update(JSON.stringify(record.availabilityHistory)).digest("hex"));
 });
