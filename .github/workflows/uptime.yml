@@ -67,5 +67,5 @@ jobs:
       - name: Publish validated freshness record
         run: |
           git add history/monitoring.json
-          git commit -m "chore: record validated monitor results [skip ci]"
+          git commit -m "chore: record validated monitor results"
           git push origin HEAD:main
