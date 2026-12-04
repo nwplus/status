@@ -1,8 +1,10 @@
 import { readFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import { pathToFileURL } from "node:url";
 
 const API_ORIGIN = "https://api.github.com";
 const RAW_ORIGIN = "https://raw.githubusercontent.com";
+const ALLOWED_PUBLIC_HOSTS = new Set(["status.nwplus.io", "nwplus.github.io"]);
 const PUBLISHER = "grafana-cloud-status-publisher/v1";
 const MAX_PUBLICATION_AGE_MS = 30 * 60 * 1000;
 const MAX_PUBLICATION_GAP_MS = 20 * 60 * 1000;
@@ -53,10 +55,21 @@ async function configuredSites(path = ".upptimerc.yml") {
 
 function publicSiteBase(config) {
   const statusWebsite = config["status-website"] || {};
-  const prefix = String(statusWebsite.baseUrl || "").replace(/\/$/, "");
-  return statusWebsite.cname
+  const prefix = String(statusWebsite.baseUrl || "").replace(/\/+$/, "");
+  const candidate = statusWebsite.cname
     ? `https://${statusWebsite.cname}${prefix}`
     : `https://${config.owner}.github.io/${config.repo}${prefix}`;
+  return validatePublicSiteBase(candidate);
+}
+
+function validatePublicSiteBase(candidate) {
+  let url;
+  try { url = new URL(candidate); } catch { throw new Error("Cutover public artifact host must be an allowlisted public HTTPS host"); }
+  if (url.protocol !== "https:" || url.username || url.password || url.port || url.search || url.hash ||
+      isIP(url.hostname) || !ALLOWED_PUBLIC_HOSTS.has(url.hostname.toLowerCase())) {
+    throw new Error("Cutover public artifact host must be an allowlisted public HTTPS host");
+  }
+  return url.toString().replace(/\/$/, "");
 }
 
 function sameProbeSet(actual, expected) {
@@ -164,7 +177,7 @@ export async function verifyCutover({
     throw new Error("Cutover requires successful locked Pages builds for both Worker publications");
   }
 
-  const deployedBase = publicBase || publicSiteBase(config);
+  const deployedBase = validatePublicSiteBase(publicBase || publicSiteBase(config));
   let deployedManifest;
   let deployedResponseHistory;
   let deployedAvailabilityHistory;
