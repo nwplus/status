@@ -43,10 +43,13 @@ repository. Before the first Worker publication, set the `UPTIME_ENABLED`
 Actions repository variable to `false`, cancel every queued or in-progress
 `Uptime CI` run, and verify the Actions run list is drained before enabling the
 Worker. A skipped future run is not drain evidence. The legacy workflow also
-re-reads the variable immediately before checking and immediately before its
-commit, but the drain is still required because a variable change cannot cancel
-an already-running process. The workflow is fail-closed unless that variable is
-exactly `true`, and remains as a rollback copy that writes the same validated,
+has a job-level fence and is fail-closed unless that variable is exactly `true`;
+the drain is still required because a variable change cannot cancel an
+already-running process. To record the drain, list queued and in-progress runs
+with `gh run list --repo nwplus/status --workflow "Uptime CI" --status queued`
+and the same command with `--status in_progress`, cancel each returned run with
+`gh run cancel <run-id> --repo nwplus/status`, then repeat both lists until
+empty. The workflow remains as a rollback copy that writes the same validated,
 hash-bound history contract when enabled. Do not remove the old GitHub
 writer until two real Cloudflare Cron publications and Pages builds have been
 verified. For rollback, disable the Worker, confirm its last invocation has

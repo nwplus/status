@@ -55,9 +55,6 @@ for (const file of files) {
   if (file === "uptime.yml" && workflow.jobs.release?.if !== "vars.UPTIME_ENABLED == 'true' && github.ref == 'refs/heads/main'") {
     invalidPermissions.push("uptime.yml: legacy writer must be explicitly fenced by UPTIME_ENABLED");
   }
-  if (file === "uptime.yml" && (!source.includes("actions/variables/UPTIME_ENABLED") || !source.includes("id: publish_fence"))) {
-    invalidPermissions.push("uptime.yml: legacy writer must re-check its fence before publishing");
-  }
   const legacy = new Set(["site.yml", "graphs.yml", "setup.yml", "updates.yml", "update-template.yml", "response-time.yml", "summary.yml"]);
   if (legacy.has(file) && workflow.jobs.release.if !== "${{ false }}") {
     invalidPermissions.push(`${file}: unsafe upstream job must remain disabled`);
