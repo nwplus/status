@@ -21,10 +21,17 @@ on:
   repository_dispatch:
     types: [uptime]
   workflow_dispatch:
+    inputs:
+      verify_cutover:
+        description: "Run the one-time Grafana publication and Pages artifact cutover gate"
+        required: false
+        type: boolean
+        default: false
 concurrency:
   group: ${{ github.repository }}-${{ github.head_ref || github.ref_name }}-upptime
   cancel-in-progress: false
 permissions:
+  actions: read
   contents: write
   issues: write
 jobs:
@@ -66,6 +73,29 @@ jobs:
           MONITOR_STARTED_AT: ${{ steps.start.outputs.timestamp }}
       - name: Publish validated freshness record
         run: |
-          git add history/monitoring.json
+          git add history README.md
           git commit -m "chore: record validated monitor results"
           git push origin HEAD:main
+  cutover:
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_cutover == true && github.ref == 'refs/heads/main'
+    name: Verify Grafana cutover
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "24.18.0"
+      - name: Verify two Worker publications and deployed Pages artifact
+        run: node scripts/verify-cutover.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_BRANCH: main

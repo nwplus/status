@@ -1,7 +1,8 @@
 # Workflow activation gate
 
-GitHub Actions is enabled for the locked site build and guarded monitoring job.
-This file records their review boundary and the disabled imported workflows.
+GitHub Actions is enabled for the locked site build only. Grafana owns synthetic
+checks and the external Cloudflare publisher owns monitor-history refresh. This
+file records the site-build review boundary and the disabled imported workflows.
 
 ## Reviewed action refs
 
@@ -34,9 +35,13 @@ findings; reachability in the bundled action has not been established. Do not
 run these commands. Their legacy jobs are disabled. `Locked Site CI` instead
 checks out the fixed official source and runs the reviewed lockfile-based build.
 All imported workflow secret contexts are empty objects, and stored credential
-fallbacks are removed. Only the repository-scoped workflow token is used for
-monitor history/issues and isolated Pages publication. Compilation has read-only
-repository permissions and receives no injected secrets.
+fallbacks are removed. The locked site build receives no injected credentials;
+only its separate deployment job gets the repository-scoped Pages token. Monitor
+refresh credentials belong to the external publisher and never enter GitHub
+Actions or the public status repository. The publisher binds the summary and
+the exact response/availability history payloads by SHA-256; the locked build
+publishes a matching static manifest, and the page checks those hashes and the
+configured job/probe topology before showing fresh data.
 
 - [x] Run `node scripts/check-workflows.mjs` and review its output locally and in Linux CI.
 - [ ] Recheck each pinned commit, action source, runtime, dependencies,
@@ -44,18 +49,31 @@ repository permissions and receives no injected secrets.
 - [x] Keep the Node 12 `upptime/updates` job disabled; it has no role in the locked build.
 - [ ] Confirm the repository's Actions policy and the minimum token permissions
       under the eventual `nwplus` organization.
-- [x] Verify real HTTP checks, validated history commits and Pages deployment.
+- [x] Verify the initial real HTTP checks, validated history commit and Pages deployment.
 - [x] Verify default Pages HTTPS and custom-domain build/browser tests before DNS.
 - [x] Verify custom-domain certificate and enforce HTTPS after propagation. The
       2026-12-03 live check read `approved` and `https_enforced=true` from the
       Pages API (expiry 2027-03-03); the page, stylesheet and logo returned 200
       over normal TLS, and HTTP returned 301 to HTTPS.
 - [ ] Verify incident creation/recovery in an isolated controlled test; do not induce a real outage.
+- [ ] Deploy and verify the Grafana-backed Cloudflare publisher, including two consecutive Cron publications.
 
 The `setup`, `update-template`, `updates`, `graphs`, `summary`, `response-time`
-and old `site` jobs are disabled. Monitoring is consolidated in the guarded
-`uptime` job. Every target must have a current-run result before a freshness
-record is written; the record binds the exact summary bytes by SHA-256. The page
+and old `site` jobs are disabled. The `uptime` workflow remains only as a
+guarded rollback copy: its release job runs on `main` only when
+`UPTIME_ENABLED` is exactly `true`, and the cutover procedure sets that variable
+to `false`, cancels queued/in-progress legacy runs and records an empty run list
+before the first Worker publication. The job-level fence prevents new admitted
+runs, but this does not replace draining an active job. When enabled for
+rollback, its validator writes matching
+response/availability hashes and topology. The locked workflow only builds
+and publishes the static site when repository history changes. The one-time
+`Status Cutover Gate` runs from the guarded `Uptime CI` workflow when manually
+dispatched with `verify_cutover=true`; it is not part of the recurring Pages
+build. The external
+publisher must have a current result for every target before it writes a
+freshness record; the record binds the exact summary, response-history and
+availability-history bytes plus the configured job/probe topology. The page
 rechecks this record every minute. Summary generation preserves incident issues.
 
 Remaining dependency advisories require a reachability assessment. The fixed site

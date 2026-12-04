@@ -1,13 +1,16 @@
 import { cp, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 
 export const siteCommit = "7a5549f935bf73be827fe42b9bfe3bd61101ebbb";
+const TRUSTED_MONITOR_PUBLISHERS = new Set(["grafana-cloud-status-publisher/v1", "upptime-legacy-fallback/v1"]);
 const root = process.cwd();
-const site = resolve(root, ".build/status-page");
+const site = resolve(root, process.env.STATUS_SITE_ROOT || ".build/status-page");
 const head = execFileSync("git", ["-C", site, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 if (head !== siteCommit) throw new Error(`Unexpected Upptime site source: ${head}`);
 const rootConfig = JSON.parse(await readFile(join(root, ".upptimerc.yml"), "utf8"));
+const orderedSites = [...rootConfig.sites].sort((left, right) => left.slug.localeCompare(right.slug));
 
 function statusFromMessage(message) {
   const normalized = message.toLowerCase();
@@ -17,19 +20,113 @@ function statusFromMessage(message) {
   return null;
 }
 
-const availabilityHistory = Object.fromEntries(rootConfig.sites.map((configuredSite) => {
-  const log = execFileSync("git", ["log", "--format=%s%x09%cI", "--", "history/" + configuredSite.slug + ".yml"], { encoding: "utf8" });
-  const values = log.split(/\r?\n/)
-    .map((entry) => {
-      const [message, checkedAt] = entry.split("\t");
-      const status = statusFromMessage(message);
-      return status ? { status, checkedAt } : null;
-    })
-    .filter(Boolean)
-    .reverse()
-    .slice(-28);
-  return [configuredSite.slug, values];
-}));
+function availabilityHistoryFromGit() {
+  return Object.fromEntries(orderedSites.map((configuredSite) => {
+    const log = execFileSync("git", ["log", "--format=%s%x09%cI", "--", "history/" + configuredSite.slug + ".yml"], { encoding: "utf8" });
+    const values = log.split(/\r?\n/)
+      .map((entry) => {
+        const [message, checkedAt] = entry.split("\t");
+        const status = statusFromMessage(message);
+        return status ? { status, checkedAt } : null;
+      })
+      .filter(Boolean)
+      .reverse()
+      .slice(-28);
+    return [configuredSite.slug, values];
+  }));
+}
+
+function validAvailabilityHistory(value) {
+  return rootConfig.sites.every((configuredSite) => Array.isArray(value?.[configuredSite.slug]) && value[configuredSite.slug].every((point) =>
+    point && ["up", "down", "degraded", "unknown"].includes(point.status) && Number.isFinite(Date.parse(point.checkedAt || ""))));
+}
+
+async function loadAvailabilityHistory() {
+  try {
+    const raw = await readFile(join(root, "history/monitoring.json"), "utf8");
+    const parsed = JSON.parse(raw);
+    if (validAvailabilityHistory(parsed.availabilityHistory)) {
+      return Object.fromEntries(orderedSites.map((configuredSite) => [configuredSite.slug, parsed.availabilityHistory[configuredSite.slug].slice(-28)]));
+    }
+  } catch { /* An older bootstrap has no structured history; use its Git history. */ }
+  return availabilityHistoryFromGit();
+}
+
+function responseTimeFromMessage(message) {
+  const start = message.indexOf(" in ");
+  const end = message.indexOf("ms", start);
+  return start >= 0 && end > start ? Number(message.slice(start + 4, end)) : null;
+}
+
+function responseHistoryFromGit() {
+  return Object.fromEntries(orderedSites.map((configuredSite) => {
+    const log = execFileSync("git", ["log", "--format=%s", "--", "history/" + configuredSite.slug + ".yml"], { encoding: "utf8" });
+    const values = log.split(/\r?\n/)
+      .map((message) => responseTimeFromMessage(message))
+      .filter((value) => Number.isFinite(value))
+      .reverse()
+      .slice(-28);
+    return [configuredSite.slug, values];
+  }));
+}
+
+async function loadResponseHistory() {
+  let raw;
+  try {
+    raw = await readFile(join(root, "history/response-times.json"), "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return responseHistoryFromGit();
+    throw error;
+  }
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid history/response-times.json");
+  return Object.fromEntries(orderedSites.map((configuredSite) => {
+    const values = parsed[configuredSite.slug];
+    if (!Array.isArray(values) || values.some((value) => !Number.isFinite(value))) {
+      throw new Error(`Invalid response-time history for ${configuredSite.slug}`);
+    }
+    return [configuredSite.slug, values.slice(-28)];
+  }));
+}
+
+const availabilityHistory = await loadAvailabilityHistory();
+const responseHistory = await loadResponseHistory();
+
+function sha256Hex(value) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function validHash(value) {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+
+async function loadMonitoringManifest() {
+  try {
+    const record = JSON.parse(await readFile(join(root, "history/monitoring.json"), "utf8"));
+    if (!TRUSTED_MONITOR_PUBLISHERS.has(record?.publisher) || record.publisherVersion !== 1 ||
+        !Number.isInteger(record.publisherWindowKey) || !validHash(record.summarySha256) ||
+        !validHash(record.responseHistorySha256) || !validHash(record.availabilityHistorySha256)) return {};
+    const summaryText = await readFile(join(root, "history/summary.json"), "utf8");
+    if (sha256Hex(summaryText) !== record.summarySha256 ||
+        sha256Hex(JSON.stringify(responseHistory)) !== record.responseHistorySha256 ||
+        sha256Hex(JSON.stringify(availabilityHistory)) !== record.availabilityHistorySha256) {
+      throw new Error("Monitoring publication hashes do not match the generated history files");
+    }
+    return {
+      publisher: record.publisher,
+      publisherVersion: record.publisherVersion,
+      publisherWindowKey: record.publisherWindowKey,
+      summarySha256: record.summarySha256,
+      responseHistorySha256: record.responseHistorySha256,
+      availabilityHistorySha256: record.availabilityHistorySha256,
+    };
+  } catch (error) {
+    if (error.message === "Monitoring publication hashes do not match the generated history files") throw error;
+    return {};
+  }
+}
+
+const monitoringManifest = await loadMonitoringManifest();
 
 async function replaceOnce(path, before, after) {
   const target = join(site, path);
@@ -186,7 +283,37 @@ await replaceOnce("src/components/LiveStatus.svelte", `  let { apiBaseUrl, userC
 `, "");
 await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  let sites = [];
   let availabilityHistory = {};
-  let historyLoaded = false;
+  let responseHistory = {};
+
+  function sparklinePoints(values = []) {
+    if (values.length < 2) return "";
+    const min = Math.min(...values);
+    const range = Math.max(...values) - min || 1;
+    return values.map((value, index) => {
+      const x = (index / (values.length - 1)) * 120;
+      const y = 28 - ((value - min) / range) * 22;
+      return x.toFixed(1) + "," + y.toFixed(1);
+    }).join(" ");
+  }
+
+  function sparklineLabel(site, values = []) {
+    if (!values.length) return "Response-time graph unavailable for " + site.name;
+    return site.name + " response-time graph, latest " + values[values.length - 1] + " milliseconds";
+  }
+
+  async function loadResponseHistory() {
+    try {
+      const response = await fetch(config.path + "/response-times.json", { cache: "no-store" });
+      if (!response.ok) throw new Error("Response-time history unavailable");
+      const data = await response.json();
+      responseHistory = Object.fromEntries(config.sites.map((site) => [
+        site.slug,
+        Array.isArray(data[site.slug]) ? data[site.slug].filter((value) => Number.isFinite(value)).slice(-28) : [],
+      ]));
+    } catch {
+      responseHistory = {};
+    }
+  }
 
   function availabilityLabel(site, statuses = []) {
     const checks = statuses.map((check) => typeof check === "string" ? { status: check } : check);
@@ -209,8 +336,6 @@ await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  le
   }
 
   async function loadAvailabilityHistory() {
-    if (historyLoaded) return;
-    historyLoaded = true;
     try {
       const response = await fetch(config.path + "/status-history.json", { cache: "no-store" });
       if (!response.ok) throw new Error("Availability history unavailable");
@@ -262,6 +387,7 @@ await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
         sites = result.sites;
         monitorFresh = result.fresh;
         loadAvailabilityHistory();
+        loadResponseHistory();
       } catch { monitorFresh = false; }
       loading = false;
       if (form) form.classList.remove("changed");
@@ -281,7 +407,14 @@ await replaceOnce("src/components/LiveStatus.svelte", `    {/each}
     <p role="status">Monitoring data unavailable; current availability is unknown.</p>
   {/if}
 </section>`);
-await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `        {#if availabilityHistory[site.slug] && availabilityHistory[site.slug].length}
+await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `        {#if responseHistory[site.slug] && responseHistory[site.slug].length > 1}
+          <a class="sparkline-link" href={\`\${config.path}/history/\${site.slug}\`} aria-label={sparklineLabel(site, responseHistory[site.slug])}>
+            <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true">
+              <polyline points={sparklinePoints(responseHistory[site.slug])} />
+            </svg>
+          </a>
+        {/if}
+        {#if availabilityHistory[site.slug] && availabilityHistory[site.slug].length}
           <a class="availability-link" href={\`\${config.path}/history/\${site.slug}\`} aria-label={availabilityLabel(site, availabilityHistory[site.slug])}>
             <span class="availability-bar" aria-hidden="true">
               {#each availabilityHistory[site.slug] as check}
@@ -333,6 +466,36 @@ await replaceOnce("src/components/LiveStatus.svelte", `  .data {
   .history-link:focus-visible {
     opacity: 1;
     text-decoration: underline;
+  }
+  .sparkline-link {
+    color: var(--nav-current-border-bottom-color);
+    display: block;
+    margin: 0.9rem 0 0.15rem;
+    max-width: 16rem;
+  }
+  .sparkline {
+    display: block;
+    height: 2.25rem;
+    overflow: visible;
+    width: 100%;
+  }
+  .sparkline polyline {
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 2.5;
+    vector-effect: non-scaling-stroke;
+  }
+  .up .sparkline-link { color: var(--up-border-left-color); }
+  .down .sparkline-link { color: var(--down-border-left-color); }
+  .degraded .sparkline-link { color: var(--degraded-border-left-color); }
+  .unknown .sparkline-link { color: var(--availability-unknown-color); }
+  .sparkline-link:hover,
+  .sparkline-link:focus-visible {
+    opacity: 0.78;
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
   }
   .availability-link {
     display: block;
@@ -478,6 +641,66 @@ await replaceOnce("src/components/Summary.svelte", `      <span class={\`tag \${
       </span>`, `      <span class={\`tag \${monitorFresh ? summary.status : "unknown"}\`}>
         {monitorFresh ? summary.status : "unknown"}
       </span>`);
+await replaceOnce("src/components/Summary.svelte", "      <dd>{summary.time}{config.i18n.ms}</dd>", "      <dd>{summary.time == null ? \"Unknown\" : summary.time + config.i18n.ms}</dd>");
+await writeFile(join(site, "src/components/Graph.svelte"), `<script>
+  import Loading from "../components/Loading.svelte";
+  import { onMount } from "svelte";
+  import config from "../data/config.json";
+  import Line from "svelte-chartjs/src/Line.svelte";
+  import { handleError } from "../utils/createOctokit";
+
+  export let slug;
+  let loading = true;
+  let labels = [];
+  let data = [];
+  let width = 800;
+
+  onMount(async () => {
+    try {
+      const response = await fetch(config.path + "/response-times.json", { cache: "no-store" });
+      if (!response.ok) throw new Error("Response-time history unavailable");
+      const history = await response.json();
+      data = Array.isArray(history?.[slug])
+        ? history[slug].filter((value) => Number.isFinite(value)).slice(-28)
+        : [];
+      labels = data.map((_, index) => "Check " + (index + 1));
+    } catch (error) {
+      handleError(error);
+      data = [];
+      labels = [];
+    }
+    loading = false;
+  });
+</script>
+
+<section bind:clientWidth={width}>
+  {#if loading}
+    <Loading />
+  {:else if data.length}
+    <h2>{config.i18n.sevelDayResponseTime}</h2>
+    <Line
+      data={{
+        labels,
+        datasets: [
+          {
+            label: config.i18n.responseTimeMs,
+            backgroundColor: config.graphBackgroundColor || "#89e0cf",
+            borderColor: config.graphBorderColor || "#1abc9c",
+            data,
+          },
+        ],
+      }}
+      {width}
+      height={400}
+      options={{
+        responsive: true,
+        maintainAspectRatio: true,
+        scales: { xAxes: [{ display: false, gridLines: { display: false } }] },
+      }}
+    />
+  {/if}
+</section>
+`);
 await replaceOnce("src/routes/history/[number].svelte", '  import Graph from "../../components/Graph.svelte";\n', '  import Graph from "../../components/Graph.svelte";\n  import AvailabilityHistory from "../../components/AvailabilityHistory.svelte";\n');
 await replaceOnce("src/routes/history/[number].svelte", "<Summary {slug} />\n", "<Summary {slug} />\n<AvailabilityHistory {slug} />\n");
 // Background PNG generation is excluded; compact availability points are exported for the cards.
@@ -490,6 +713,8 @@ await copyFile(join(root, ".upptimerc.yml"), join(root, ".build/.upptimerc.yml")
 await cp(join(root, "assets"), join(site, "assets"), { recursive: true });
 await cp(join(root, "assets"), join(site, "static"), { recursive: true });
 await writeFile(join(site, "static/status-history.json"), JSON.stringify(availabilityHistory));
+await writeFile(join(site, "static/response-times.json"), JSON.stringify(responseHistory));
+await writeFile(join(site, "static/monitoring.json"), JSON.stringify(monitoringManifest));
 for (const file of ["package.json", "package-lock.json", ".npmrc"]) {
   await copyFile(join(root, "locked-build/site", file), join(site, file));
 }

@@ -7,7 +7,6 @@ const require = createRequire(new URL("../.build/status-page/package.json", impo
 const { load } = require("js-yaml");
 const lockBytes = await readFile("locked-build/site/package-lock.json");
 const review = JSON.parse(await readFile("locked-build/site/dependency-review.json", "utf8"));
-const config = JSON.parse(await readFile(".upptimerc.yml", "utf8"));
 assert.equal(createHash("sha256").update(lockBytes.toString().replaceAll("\r\n", "\n")).digest("hex"), review.lockSha256, "Dependency review must cover the current lockfile");
 
 const workflowsDir = join(process.cwd(), ".github", "workflows");
@@ -17,6 +16,7 @@ const unreviewedRefs = [];
 const missingPermissions = [];
 const invalidPermissions = [];
 const manualOnlyWorkflows = new Set(["setup.yml", "update-template.yml", "updates.yml"]);
+const readOnlyWorkflows = new Set(["locked-site.yml"]);
 const reviewedRefs = new Map([
   ["actions/checkout", "d23441a48e516b6c34aea4fa41551a30e30af803"],
   ["actions/create-github-app-token", "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"],
@@ -38,12 +38,9 @@ for (const file of files) {
   }
 
   const permissions = source.match(/^permissions:\r?\n((?:  .*\r?\n?)*)/m)?.[1] ?? "";
-  if (file !== "locked-site.yml" && !permissions.includes("  contents: write")) missingPermissions.push(`${file}: contents: write`);
+  if (!readOnlyWorkflows.has(file) && !permissions.includes("  contents: write")) missingPermissions.push(`${file}: contents: write`);
   if (file === "setup.yml" && !permissions.includes("  actions: write")) {
     missingPermissions.push(`${file}: actions: write`);
-  }
-  if (file === "uptime.yml" && !permissions.includes("  issues: write")) {
-    missingPermissions.push(`${file}: issues: write`);
   }
   if (manualOnlyWorkflows.has(file)) {
     if (/^\s+schedule:/m.test(source) || /^\s+repository_dispatch:/m.test(source)) {
@@ -55,15 +52,12 @@ for (const file of files) {
     invalidPermissions.push(file);
   }
   const workflow = load(source);
+  if (file === "uptime.yml" && workflow.jobs.release?.if !== "vars.UPTIME_ENABLED == 'true' && github.ref == 'refs/heads/main'") {
+    invalidPermissions.push("uptime.yml: legacy writer must be explicitly fenced by UPTIME_ENABLED");
+  }
   const legacy = new Set(["site.yml", "graphs.yml", "setup.yml", "updates.yml", "update-template.yml", "response-time.yml", "summary.yml"]);
   if (legacy.has(file) && workflow.jobs.release.if !== "${{ false }}") {
     invalidPermissions.push(`${file}: unsafe upstream job must remain disabled`);
-  }
-  if (file === "uptime.yml" && workflow.jobs.release.if !== "vars.UPTIME_ENABLED == 'true' && github.ref == 'refs/heads/main'") {
-    invalidPermissions.push(`${file}: monitoring activation guard missing`);
-  }
-  if (file === "uptime.yml" && !source.includes(`cron: "${config.workflowSchedule.uptime}"`)) {
-    invalidPermissions.push(`${file}: schedule differs from .upptimerc.yml`);
   }
   if (source.includes("secrets.")) invalidPermissions.push(`${file}: unexpected stored credential reference`);
   for (const [name, job] of Object.entries(workflow.jobs)) {
@@ -75,6 +69,12 @@ for (const file of files) {
     }
   }
   if (file === "locked-site.yml") {
+    if (!source.includes("history/**")) invalidPermissions.push("locked-site.yml must rebuild when history changes");
+    const triggers = workflow.on ?? workflow[true] ?? {};
+    const pushPaths = Array.isArray(triggers.push?.paths) ? triggers.push.paths : [];
+    if (!pushPaths.includes(".github/workflows/uptime.yml") && !pushPaths.includes(".github/workflows/**")) {
+      invalidPermissions.push("locked-site.yml must run when the rollback writer changes");
+    }
     if (workflow.permissions.contents !== "read" || workflow.jobs.build.permissions) invalidPermissions.push("Site build must inherit contents:read only");
     if (workflow.jobs.deploy.permissions.contents !== "write") invalidPermissions.push("Site deployment needs contents:write");
     const build = JSON.stringify(workflow.jobs.build);
