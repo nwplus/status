@@ -141,6 +141,9 @@ try {
   assert.equal(await page.getByRole("button", { name: "Dark theme" }).getAttribute("aria-pressed"), "false");
   await page.locator(".history-link").first().click();
   await page.getByRole("heading", { name: "nwHacks website" }).waitFor();
+  await page.getByRole("heading", { name: "Uptime history" }).waitFor();
+  assert.equal(await page.locator(".uptime-history .availability-segment").count(), statusHistory[config.sites[0].slug].length);
+  assert.equal(await page.locator(".uptime-history .availability-segment.up").count(), statusHistory[config.sites[0].slug].filter((check) => check.status === "up").length);
   await page.locator("canvas").waitFor();
   assert.equal(await page.locator("canvas").count(), 1);
   await page.goto(`${origin}${prefix}/`);
@@ -169,6 +172,11 @@ try {
   assert.equal(await page.locator(".live-status article.up").count(), 0);
   assert.equal(await page.locator(".live-status article.unknown").count(), 2);
   assert.equal(await page.locator(".availability-bar").count(), 2);
+  await page.locator(".history-link").first().click();
+  await page.getByRole("heading", { name: "nwHacks website" }).waitFor();
+  assert.equal(await page.locator(".tag.unknown").count(), 1);
+  assert.equal(await page.locator(".tag.up").count(), 0);
+  assert.equal(await page.locator(".uptime-history .availability-segment").count(), statusHistory[config.sites[0].slug].length);
   await page.goto(`${origin}${prefix}/incident/1`);
   await page.getByText(hostileComment, { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.statusPageXss), undefined);
