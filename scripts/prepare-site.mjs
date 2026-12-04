@@ -9,17 +9,19 @@ const head = execFileSync("git", ["-C", site, "rev-parse", "HEAD"], { encoding: 
 if (head !== siteCommit) throw new Error(`Unexpected Upptime site source: ${head}`);
 const rootConfig = JSON.parse(await readFile(join(root, ".upptimerc.yml"), "utf8"));
 
-function responseTimeFromMessage(message) {
-  const start = message.indexOf(" in ");
-  const end = message.indexOf("ms", start);
-  return start >= 0 && end > start ? Number(message.slice(start + 4, end)) : null;
+function statusFromMessage(message) {
+  const normalized = message.toLowerCase();
+  if (/\bis down\b/.test(normalized)) return "down";
+  if (/\bis degraded\b/.test(normalized)) return "degraded";
+  if (/\bis up\b/.test(normalized)) return "up";
+  return null;
 }
 
-const responseHistory = Object.fromEntries(rootConfig.sites.map((configuredSite) => {
+const availabilityHistory = Object.fromEntries(rootConfig.sites.map((configuredSite) => {
   const log = execFileSync("git", ["log", "--format=%s", "--", "history/" + configuredSite.slug + ".yml"], { encoding: "utf8" });
   const values = log.split(/\r?\n/)
-    .map((message) => responseTimeFromMessage(message))
-    .filter((value) => Number.isFinite(value))
+    .map((message) => statusFromMessage(message))
+    .filter(Boolean)
     .reverse()
     .slice(-28);
   return [configuredSite.slug, values];
@@ -89,40 +91,56 @@ await replaceOnce("src/components/LiveStatus.svelte", `  let { apiBaseUrl, userC
   const graphsBaseUrl = \`\${userContentBaseUrl}/\${owner}/\${repo}/main/graphs\`;
 `, "");
 await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  let sites = [];
-  let responseHistory = {};
+  let availabilityHistory = {};
   let historyLoaded = false;
 
-  function sparklinePoints(values = []) {
-    if (values.length < 2) return "";
-    const min = Math.min(...values);
-    const range = Math.max(...values) - min || 1;
-    return values.map((value, index) => {
-      const x = (index / (values.length - 1)) * 120;
-      const y = 28 - ((value - min) / range) * 22;
-      return x.toFixed(1) + "," + y.toFixed(1);
-    }).join(" ");
+  function availabilityLabel(site, statuses = []) {
+    const counts = statuses.reduce((result, status) => {
+      result[status] = (result[status] || 0) + 1;
+      return result;
+    }, {});
+    const summary = ["up", "degraded", "down", "unknown"]
+      .filter((status) => counts[status])
+      .map((status) => counts[status] + " " + status)
+      .join(", ");
+    return site.name + " recent availability history: " + summary + ". Open full history.";
   }
 
-  function sparklineLabel(site, values = []) {
-    if (!values.length) return "Response-time graph unavailable for " + site.name;
-    return site.name + " response-time graph, latest " + values[values.length - 1] + " milliseconds";
-  }
-
-  async function loadResponseHistory() {
+  async function loadAvailabilityHistory() {
     if (historyLoaded) return;
     historyLoaded = true;
     try {
-      const response = await fetch(config.path + "/response-times.json", { cache: "no-store" });
-      if (!response.ok) throw new Error("Response-time history unavailable");
+      const response = await fetch(config.path + "/status-history.json", { cache: "no-store" });
+      if (!response.ok) throw new Error("Availability history unavailable");
       const data = await response.json();
-      responseHistory = Object.fromEntries(config.sites.map((site) => [
+      availabilityHistory = Object.fromEntries(config.sites.map((site) => [
         site.slug,
-        Array.isArray(data[site.slug]) ? data[site.slug].filter((value) => Number.isFinite(value)).slice(-28) : [],
+        Array.isArray(data[site.slug])
+          ? data[site.slug].filter((status) => ["up", "degraded", "down", "unknown"].includes(status)).slice(-28)
+          : [],
       ]));
     } catch {
-      responseHistory = {};
+      availabilityHistory = {};
     }
   }`);
+await replaceOnce("src/components/LiveStatus.svelte", `        {#if site.showAverageResponseTime === undefined || site.showAverageResponseTime}
+          <div>
+            {@html config.i18n.averageResponseTime.split("$TIME")[0]}
+            <span class="data"
+              >{selected === "day"
+                ? site.timeDay
+                : selected === "week"
+                ? site.timeWeek
+                : selected === "month"
+                ? site.timeMonth
+                : selected === "year"
+                ? site.timeYear
+                : site.time}
+              {@html config.i18n.averageResponseTime.split("$TIME")[1]}</span
+            >
+          </div>
+        {/if}
+`, "");
 await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
     try {
       const res = await fetch(\`\${userContentBaseUrl}/\${owner}/\${repo}/main/history/summary.json\`);
@@ -138,7 +156,7 @@ await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
         const result = await loadStatus(config);
         sites = result.sites;
         monitorFresh = result.fresh;
-        loadResponseHistory();
+        loadAvailabilityHistory();
       } catch { monitorFresh = false; }
       loading = false;
       if (form) form.classList.remove("changed");
@@ -158,15 +176,18 @@ await replaceOnce("src/components/LiveStatus.svelte", `    {/each}
     <p role="status">Monitoring data unavailable; current availability is unknown.</p>
   {/if}
 </section>`);
-await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `        {#if responseHistory[site.slug] && responseHistory[site.slug].length > 1}
-          <a class="sparkline-link" href={\`\${config.path}/history/\${site.slug}\`} aria-label={sparklineLabel(site, responseHistory[site.slug])}>
-            <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true">
-              <polyline points={sparklinePoints(responseHistory[site.slug])} />
-            </svg>
+await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `        {#if availabilityHistory[site.slug] && availabilityHistory[site.slug].length}
+          <a class="availability-link" href={\`\${config.path}/history/\${site.slug}\`} aria-label={availabilityLabel(site, availabilityHistory[site.slug])}>
+            <span class="availability-bar" aria-hidden="true">
+              {#each availabilityHistory[site.slug] as status}
+                <span class={\`availability-segment \${status}\`}></span>
+              {/each}
+            </span>
+            <span class="availability-scale" aria-hidden="true"><span>Older</span><span>Recent</span></span>
           </a>
         {/if}
         <a class="history-link" href={\`\${config.path}/history/\${site.slug}\`}>
-          View response-time history <span aria-hidden="true">↗</span>
+          View availability history <span aria-hidden="true">↗</span>
         </a>
       </article>`);
 await replaceOnce("src/components/LiveStatus.svelte", `  .data {
@@ -208,32 +229,39 @@ await replaceOnce("src/components/LiveStatus.svelte", `  .data {
     opacity: 1;
     text-decoration: underline;
   }
-  .sparkline-link {
+  .availability-link {
     display: block;
-    margin: 0.9rem 0 0.15rem;
-    max-width: 16rem;
-    color: var(--nav-current-border-bottom-color);
+    color: inherit;
+    margin: 1rem 0 0.15rem;
+    text-decoration: none;
   }
-  .sparkline {
-    display: block;
-    height: 2.25rem;
-    overflow: visible;
+  .availability-bar {
+    display: flex;
+    gap: 2px;
+    height: 0.7rem;
     width: 100%;
   }
-  .sparkline polyline {
-    fill: none;
-    stroke: currentColor;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    stroke-width: 2.5;
-    vector-effect: non-scaling-stroke;
+  .availability-segment {
+    background: var(--nav-current-border-bottom-color);
+    border-radius: 2px;
+    flex: 1 1 0;
+    min-width: 2px;
   }
-  .up .sparkline-link { color: var(--up-border-left-color); }
-  .down .sparkline-link { color: var(--down-border-left-color); }
-  .degraded .sparkline-link { color: var(--degraded-border-left-color); }
-  .sparkline-link:hover,
-  .sparkline-link:focus-visible {
-    opacity: 0.78;
+  .availability-segment.up { background: var(--up-border-left-color); }
+  .availability-segment.down { background: var(--down-border-left-color); }
+  .availability-segment.degraded { background: var(--degraded-border-left-color); }
+  .availability-segment.unknown { background: var(--nav-current-border-bottom-color); }
+  .availability-scale {
+    color: inherit;
+    display: flex;
+    font-size: 0.75rem;
+    justify-content: space-between;
+    margin-top: 0.35rem;
+    opacity: 0.72;
+  }
+  .availability-link:hover,
+  .availability-link:focus-visible {
+    opacity: 0.82;
     outline: 2px solid currentColor;
     outline-offset: 3px;
   }`);
@@ -314,7 +342,7 @@ await replaceOnce("src/components/Nav.svelte", `  .container {
     outline-offset: 2px;
   }`);
 await replaceOnce("src/routes/_layout.svelte", '  <link rel="stylesheet" href={`${config.path}/global.css`} />', '  <link rel="stylesheet" href={`${config.path}/global.css`} />\n  <link rel="stylesheet" href={`${config.path}/theme-toggle.css`} />');
-// Background PNG generation is excluded; compact response-time points are exported for the cards.
+// Background PNG generation is excluded; compact availability points are exported for the cards.
 const livePath = join(site, "src/components/LiveStatus.svelte");
 const liveSource = await readFile(livePath, "utf8");
 await writeFile(livePath, liveSource.replace(/\n        style="--background:[\s\S]*?\.png`\}\x27\)"/, ""));
@@ -323,7 +351,7 @@ await mkdir(join(root, ".build"), { recursive: true });
 await copyFile(join(root, ".upptimerc.yml"), join(root, ".build/.upptimerc.yml"));
 await cp(join(root, "assets"), join(site, "assets"), { recursive: true });
 await cp(join(root, "assets"), join(site, "static"), { recursive: true });
-await writeFile(join(site, "static/response-times.json"), JSON.stringify(responseHistory));
+await writeFile(join(site, "static/status-history.json"), JSON.stringify(availabilityHistory));
 for (const file of ["package.json", "package-lock.json", ".npmrc"]) {
   await copyFile(join(root, "locked-build/site", file), join(site, file));
 }

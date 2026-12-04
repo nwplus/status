@@ -45,7 +45,7 @@ validates timestamps and status consistency before publishing a hash-bound
 freshness record. The page refreshes every minute and shows unknown availability
 after twenty minutes without matching, validated data. Incident comments are
 escaped text. The public page never accepts GitHub credentials. Each live-status
-card shows a compact response-time sparkline linked to its full history, and the
+card shows a compact availability history bar linked to its full history, and the
 navigation toggle switches between light and black dark themes.
 
 Template provenance: `upptime/upptime@c1e8c45b3559ad332a16ecf1789e67bd811e9d3e` (2026-11-23). Application code and status-page source remain separate deployments.
