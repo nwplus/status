@@ -215,6 +215,7 @@ try {
   fresh = true;
   fixtureNow += 60_000;
   await page.clock.fastForward(60_000);
+  await page.reload();
   await page.locator(".tag.up").waitFor();
   assert.equal(await page.locator(".tag.unknown").count(), 0);
   await page.goto(`${origin}${prefix}/`);
