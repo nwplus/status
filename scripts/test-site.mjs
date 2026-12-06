@@ -118,7 +118,7 @@ try {
     const allSummary = config.sites.map((site) => ({ ...site, icon: `${origin}${prefix}/nwplus-logo.svg`, status: "up", uptime: "100%", uptimeDay: "100%", uptimeWeek: "100%", time: 120, timeDay: 120, timeWeek: 120 }));
     const summary = historyFixture === "partial" ? allSummary.slice(0, 1) : allSummary;
     const raw = JSON.stringify(summary);
-    const checkedAt = new Date(fixtureNow - (fresh ? 60_000 : 3_600_000)).toISOString();
+    const checkedAt = new Date(fixtureNow - (fresh ? 0 : 3_600_000)).toISOString();
     const heartbeat = {
       publisher: "grafana-cloud-status-publisher/v1",
       publisherVersion: 1,
