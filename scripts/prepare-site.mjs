@@ -617,14 +617,14 @@ await replaceOnce("src/components/Summary.svelte", `      <span class={\`tag \${
 await replaceOnce("src/components/Summary.svelte", "      <dd>{summary.time}{config.i18n.ms}</dd>", "      <dd>{summary.time == null ? \"Unknown\" : summary.time + config.i18n.ms}</dd>");
 await replaceOnce("src/components/Summary.svelte", "  let monitorFresh = false;", `  let monitorFresh = false;
   let statsWindow = "Day";
-  const windows = { Day: "24 hours", Week: "7 days", Month: "30 days", Year: "365 days" };`);
+  const windows = { Day: config.i18n.statusPeriodDay || "24 hours", Week: config.i18n.statusPeriodWeek || "7 days", Month: config.i18n.statusPeriodMonth || "30 days", Year: config.i18n.statusPeriodYear || "365 days" };`);
 const summaryPath = join(site, "src/components/Summary.svelte");
 let periodSummary = await readFile(summaryPath, "utf8");
 if (!periodSummary.includes("{summary.uptime}")) throw new Error("Missing detail uptime field");
 periodSummary = periodSummary.replace("{config.i18n.overallUptimeTitle}", "Uptime in selected period");
 periodSummary = periodSummary.replace("{summary.uptime}", '{summary["uptime" + statsWindow] && summary["uptime" + statsWindow] !== "unknown" ? summary["uptime" + statsWindow] : "Unknown"}');
 periodSummary = periodSummary.replace('summary.time == null ? "Unknown" : summary.time + config.i18n.ms', 'summary["time" + statsWindow] == null ? "Unknown" : summary["time" + statsWindow] + config.i18n.ms');
-periodSummary = periodSummary.replace(/<dl\b[^>]*>/, (tag) => `<label>Statistics period <select bind:value={statsWindow}>
+periodSummary = periodSummary.replace(/<dl\b[^>]*>/, (tag) => `<label>{config.i18n.statusPeriodLabel || "Statistics period"} <select bind:value={statsWindow}>
   {#each Object.entries(windows) as [value, label]}
     <option {value}>{label}</option>
   {/each}
@@ -656,16 +656,16 @@ await writeFile(join(site, "src/components/Graph.svelte"), `<script>
   });
 </script>
 <section bind:clientWidth={width}>
-  <h2>Recent response times (UTC)</h2>
+  <h2>{config.i18n.statusRecentResponseTimes || "Recent response times (UTC)"}</h2>
   {#if points.length}
     <p>{points.length} recorded samples · oldest contributing probe time: {dateLabel(points[0])} to {dateLabel(points[points.length - 1])} UTC</p>
     {#key slug}
       <Line {width} height={320} data={{labels: points.map(dateLabel), datasets: [{label: config.i18n.responseTimeMs, data: points.map((point) => ({x: Date.parse(point.checkedAt), y: point.ms})), borderColor: config.graphBorderColor || "#1abc9c", backgroundColor: config.graphBackgroundColor || "#89e0cf", fill: false, tension: 0}]}} options={{responsive: true, scales: {x: {type: "linear", ticks: {maxTicksLimit: 4, callback: (value) => new Date(value).toISOString().slice(5, 16).replace("T", " ")}}}}} />
     {/key}
   {:else if loading}
-    <p>Loading response times…</p>
+    <p>{config.i18n.statusResponseLoading || "Loading response times…"}</p>
   {:else}
-    <p>{unavailable ? "Response history could not be loaded." : "No timestamped response measurements available."}</p>
+    <p>{unavailable ? (config.i18n.statusResponseError || "Response history could not be loaded.") : (config.i18n.statusResponseEmpty || "No timestamped response measurements available.")}</p>
   {/if}
 </section>
 `);
