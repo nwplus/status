@@ -177,6 +177,7 @@ try {
   assert.ok(Math.abs(desktopCards[0].y - desktopCards[1].y) < 2);
   assert.ok(desktopCards[1].x > desktopCards[0].x);
   const lightBackground = await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor);
+  assert.equal(lightBackground, "rgb(255, 255, 255)");
   await page.getByRole("button", { name: "Dark theme" }).click();
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
   assert.equal(await page.getByRole("button", { name: "Dark theme" }).getAttribute("aria-pressed"), "true");
