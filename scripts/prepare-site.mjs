@@ -639,28 +639,33 @@ await writeFile(join(site, "src/components/Graph.svelte"), `<script>
   import Line from "svelte-chartjs/src/Line.svelte";
   export let slug;
   let samples = {};
+  let unavailable = false;
   let loading = true;
   let width = 800;
   $: points = samples[slug] || [];
   const dateLabel = (point) => point.checkedAt.slice(0, 16).replace("T", " ");
   onMount(async () => {
     try {
-      const res = await fetch(config.path + "/dated-response-times.json");
-      if (res.ok) samples = await res.json();
-    } catch { samples = {}; } finally { loading = false; }
+      const res = await fetch(config.path + "/dated-response-times.json", { cache: "no-store" });
+      if (!res.ok) throw new Error("Response history unavailable");
+      {
+        const raw = await res.json();
+        samples = Object.fromEntries(config.sites.map(({ slug }) => [slug, Array.isArray(raw?.[slug]) ? raw[slug].filter((point) => typeof point?.checkedAt === "string" && Number.isFinite(Date.parse(point.checkedAt)) && Number.isFinite(point.ms) && point.ms >= 0) : []]));
+      }
+    } catch { unavailable = true; } finally { loading = false; }
   });
 </script>
 <section bind:clientWidth={width}>
   <h2>Recent response times (UTC)</h2>
   {#if points.length}
-    <p>{points.length} recorded samples · {dateLabel(points[0])} to {dateLabel(points[points.length - 1])} UTC</p>
+    <p>{points.length} recorded samples · oldest contributing probe time: {dateLabel(points[0])} to {dateLabel(points[points.length - 1])} UTC</p>
     {#key slug}
-      <Line {width} height={320} data={{labels: points.map(dateLabel), datasets: [{label: "Response time (ms)", data: points.map((point) => ({x: Date.parse(point.checkedAt), y: point.ms})), borderColor: "#1abc9c", fill: false, tension: 0}]}} options={{responsive: true, scales: {x: {type: "linear", ticks: {maxTicksLimit: 4, callback: (value) => new Date(value).toISOString().slice(5, 16).replace("T", " ")}}}}} />
+      <Line {width} height={320} data={{labels: points.map(dateLabel), datasets: [{label: config.i18n.responseTimeMs, data: points.map((point) => ({x: Date.parse(point.checkedAt), y: point.ms})), borderColor: config.graphBorderColor || "#1abc9c", backgroundColor: config.graphBackgroundColor || "#89e0cf", fill: false, tension: 0}]}} options={{responsive: true, scales: {x: {type: "linear", ticks: {maxTicksLimit: 4, callback: (value) => new Date(value).toISOString().slice(5, 16).replace("T", " ")}}}}} />
     {/key}
   {:else if loading}
     <p>Loading response times…</p>
   {:else}
-    <p>No timestamped response measurements available.</p>
+    <p>{unavailable ? "Response history could not be loaded." : "No timestamped response measurements available."}</p>
   {/if}
 </section>
 `);
