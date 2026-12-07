@@ -387,7 +387,6 @@ await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
         sites = result.sites;
         monitorFresh = result.fresh;
         loadAvailabilityHistory();
-        loadResponseHistory();
       } catch { monitorFresh = false; }
       loading = false;
       if (form) form.classList.remove("changed");
@@ -399,7 +398,7 @@ await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
 await replaceOnce("src/components/LiveStatus.svelte", '  {:else if sites.length}', `  {:else if sites.length}
     <p role="status">{monitorFresh ? "Monitoring checks completed recently." : "Monitoring updates are delayed. Current availability is unknown; values below are last recorded."}</p>`);
 await replaceOnce("src/components/LiveStatus.svelte", 'class={`${site.status} link graph`}', 'class={`${monitorFresh ? site.status : "unknown"} graph`}');
-await replaceOnce("src/components/LiveStatus.svelte", '<a href={`${config.path}/history/${site.slug}`}>{site.name}</a>', '<a href={`${config.path}/history/${site.slug}`}>{site.name}</a> <span>{monitorFresh ? site.status : "unknown"}</span>');
+await replaceOnce("src/components/LiveStatus.svelte", '<a href={`${config.path}/history/${site.slug}`}>{site.name}</a>', '<a href={`${config.path}/history/${site.slug}`}>{site.name}</a> <span class="status-badge">{monitorFresh ? site.status : "unknown"}</span>');
 await replaceOnce("src/components/LiveStatus.svelte", `    {/each}
   {/if}
 </section>`, `    {/each}
@@ -407,14 +406,7 @@ await replaceOnce("src/components/LiveStatus.svelte", `    {/each}
     <p role="status">Monitoring data unavailable; current availability is unknown.</p>
   {/if}
 </section>`);
-await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `        {#if responseHistory[site.slug] && responseHistory[site.slug].length > 1}
-          <a class="sparkline-link" href={\`\${config.path}/history/\${site.slug}\`} aria-label={sparklineLabel(site, responseHistory[site.slug])}>
-            <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true">
-              <polyline points={sparklinePoints(responseHistory[site.slug])} />
-            </svg>
-          </a>
-        {/if}
-        {#if availabilityHistory[site.slug] && availabilityHistory[site.slug].length}
+await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `                {#if availabilityHistory[site.slug] && availabilityHistory[site.slug].length}
           <a class="availability-link" href={\`\${config.path}/history/\${site.slug}\`} aria-label={availabilityLabel(site, availabilityHistory[site.slug])}>
             <span class="availability-bar" aria-hidden="true">
               {#each availabilityHistory[site.slug] as check}
@@ -467,36 +459,17 @@ await replaceOnce("src/components/LiveStatus.svelte", `  .data {
     opacity: 1;
     text-decoration: underline;
   }
-  .sparkline-link {
-    color: var(--nav-current-border-bottom-color);
-    display: block;
-    margin: 0.9rem 0 0.15rem;
-    max-width: 16rem;
+  .status-badge {
+    display: inline-block;
+    padding: 0.12rem 0.45rem;
+    border-radius: 0.25rem;
+    font-size: 0.75rem;
+    color: white;
+    background: #52525b;
   }
-  .sparkline {
-    display: block;
-    height: 2.25rem;
-    overflow: visible;
-    width: 100%;
-  }
-  .sparkline polyline {
-    fill: none;
-    stroke: currentColor;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    stroke-width: 2.5;
-    vector-effect: non-scaling-stroke;
-  }
-  .up .sparkline-link { color: var(--up-border-left-color); }
-  .down .sparkline-link { color: var(--down-border-left-color); }
-  .degraded .sparkline-link { color: var(--degraded-border-left-color); }
-  .unknown .sparkline-link { color: var(--availability-unknown-color); }
-  .sparkline-link:hover,
-  .sparkline-link:focus-visible {
-    opacity: 0.78;
-    outline: 2px solid currentColor;
-    outline-offset: 3px;
-  }
+  .up .status-badge { background: #166534; }
+  .down .status-badge { background: #9f1239; }
+  .degraded .status-badge { background: #854d0e; }
   .availability-link {
     display: block;
     color: inherit;
@@ -642,62 +615,52 @@ await replaceOnce("src/components/Summary.svelte", `      <span class={\`tag \${
         {monitorFresh ? summary.status : "unknown"}
       </span>`);
 await replaceOnce("src/components/Summary.svelte", "      <dd>{summary.time}{config.i18n.ms}</dd>", "      <dd>{summary.time == null ? \"Unknown\" : summary.time + config.i18n.ms}</dd>");
+await replaceOnce("src/components/Summary.svelte", "  let monitorFresh = false;", `  let monitorFresh = false;
+  let statsWindow = "Day";
+  const windows = { Day: "24 hours", Week: "7 days", Month: "30 days", Year: "365 days" };`);
+const summaryPath = join(site, "src/components/Summary.svelte");
+let periodSummary = await readFile(summaryPath, "utf8");
+if (!periodSummary.includes("{summary.uptime}")) throw new Error("Missing detail uptime field");
+periodSummary = periodSummary.replace("{config.i18n.overallUptimeTitle}", "Uptime in selected period");
+periodSummary = periodSummary.replace("{summary.uptime}", '{summary["uptime" + statsWindow] && summary["uptime" + statsWindow] !== "unknown" ? summary["uptime" + statsWindow] : "Unknown"}');
+periodSummary = periodSummary.replace('summary.time == null ? "Unknown" : summary.time + config.i18n.ms', 'summary["time" + statsWindow] == null ? "Unknown" : summary["time" + statsWindow] + config.i18n.ms');
+periodSummary = periodSummary.replace(/<dl\b[^>]*>/, (tag) => `<label>Statistics period <select bind:value={statsWindow}>
+  {#each Object.entries(windows) as [value, label]}
+    <option {value}>{label}</option>
+  {/each}
+</select></label>
+<p>{monitorFresh ? "Unavailable periods are shown as Unknown." : "Last published statistics; current status is unknown."}</p>
+` + tag);
+if (!periodSummary.includes("Statistics period")) throw new Error("Missing detail statistics list");
+await writeFile(summaryPath, periodSummary);
 await writeFile(join(site, "src/components/Graph.svelte"), `<script>
-  import Loading from "../components/Loading.svelte";
   import { onMount } from "svelte";
   import config from "../data/config.json";
   import Line from "svelte-chartjs/src/Line.svelte";
-  import { handleError } from "../utils/createOctokit";
-
   export let slug;
+  let samples = {};
   let loading = true;
-  let labels = [];
-  let data = [];
   let width = 800;
-
+  $: points = samples[slug] || [];
+  const dateLabel = (point) => point.checkedAt.slice(0, 16).replace("T", " ");
   onMount(async () => {
     try {
-      const response = await fetch(config.path + "/response-times.json", { cache: "no-store" });
-      if (!response.ok) throw new Error("Response-time history unavailable");
-      const history = await response.json();
-      data = Array.isArray(history?.[slug])
-        ? history[slug].filter((value) => Number.isFinite(value)).slice(-28)
-        : [];
-      labels = data.map((_, index) => "Check " + (index + 1));
-    } catch (error) {
-      handleError(error);
-      data = [];
-      labels = [];
-    }
-    loading = false;
+      const res = await fetch(config.path + "/dated-response-times.json");
+      if (res.ok) samples = await res.json();
+    } catch { samples = {}; } finally { loading = false; }
   });
 </script>
-
 <section bind:clientWidth={width}>
-  {#if loading}
-    <Loading />
-  {:else if data.length}
-    <h2>{config.i18n.sevelDayResponseTime}</h2>
-    <Line
-      data={{
-        labels,
-        datasets: [
-          {
-            label: config.i18n.responseTimeMs,
-            backgroundColor: config.graphBackgroundColor || "#89e0cf",
-            borderColor: config.graphBorderColor || "#1abc9c",
-            data,
-          },
-        ],
-      }}
-      {width}
-      height={400}
-      options={{
-        responsive: true,
-        maintainAspectRatio: true,
-        scales: { xAxes: [{ display: false, gridLines: { display: false } }] },
-      }}
-    />
+  <h2>Recent response times (UTC)</h2>
+  {#if points.length}
+    <p>{points.length} recorded samples · {dateLabel(points[0])} to {dateLabel(points[points.length - 1])} UTC</p>
+    {#key slug}
+      <Line {width} height={320} data={{labels: points.map(dateLabel), datasets: [{label: "Response time (ms)", data: points.map((point) => ({x: Date.parse(point.checkedAt), y: point.ms})), borderColor: "#1abc9c", fill: false, tension: 0}]}} options={{responsive: true, scales: {x: {type: "linear", ticks: {maxTicksLimit: 4, callback: (value) => new Date(value).toISOString().slice(5, 16).replace("T", " ")}}}}} />
+    {/key}
+  {:else if loading}
+    <p>Loading response times…</p>
+  {:else}
+    <p>No timestamped response measurements available.</p>
   {/if}
 </section>
 `);
@@ -719,3 +682,19 @@ for (const file of ["package.json", "package-lock.json", ".npmrc"]) {
   await copyFile(join(root, "locked-build/site", file), join(site, file));
 }
 console.log(`Prepared official Upptime site ${siteCommit} with locked dependencies and comment escaping.`);
+
+const datedResponses = Object.fromEntries(orderedSites.map(({ slug }) => [slug, new Map()]));
+// Each summary row carries the publisher's observation time and latency together.
+const summaryRevisions = execFileSync("git", ["log", "-n", "96", "--format=%H", "--", "history/summary.json"], { encoding: "utf8" }).trim().split(/\s+/).filter(Boolean);
+for (const revision of summaryRevisions) {
+  const snapshot = JSON.parse(execFileSync("git", ["show", revision + ":history/summary.json"], { encoding: "utf8" }));
+  for (const row of snapshot) {
+    const seen = datedResponses[row.slug];
+    const time = Date.parse(row.lastUpdated);
+    if (!seen || !Number.isFinite(time) || !Number.isFinite(row.responseTime) || row.responseTime < 0 || seen.has(time)) continue;
+    seen.set(time, { checkedAt: new Date(time).toISOString(), ms: row.responseTime });
+  }
+}
+await writeFile(join(site, "static/dated-response-times.json"), JSON.stringify(Object.fromEntries(
+  Object.entries(datedResponses).map(([slug, values]) => [slug, [...values.entries()].sort(([a], [b]) => a - b).map(([, point]) => point)]),
+)));
