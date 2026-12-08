@@ -60,3 +60,42 @@ await inspect(dir);
 assert.ok(bundles > 0);
 assert.match(html, /theme-toggle/);
 console.log(`Validated Upptime HTML, fallback and ${bundles} browser bundles.`);
+
+const snapshot = JSON.parse(await readFile(join(dir, "status-snapshot.json"), "utf8"));
+const heartbeat = JSON.parse(await readFile("history/monitoring.json", "utf8"));
+assert.equal(snapshot.summaryText, await readFile("history/summary.json", "utf8"));
+assert.equal(snapshot.availabilityHistoryText, await readFile(join(dir, "status-history.json"), "utf8"));
+assert.equal(snapshot.responseHistoryText, await readFile(join(dir, "response-times.json"), "utf8"));
+assert.deepEqual(snapshot.datedResponseTimes, JSON.parse(await readFile(join(dir, "dated-response-times.json"), "utf8")));
+assert.equal(snapshot.manifest.datedResponseTimesSha256, sha256(JSON.stringify(snapshot.datedResponseTimes)));
+assert.equal(JSON.stringify(snapshot.datedResponseTimes), await readFile(join(dir, "dated-response-times.json"), "utf8"));
+assert.deepEqual(snapshot.heartbeat, { ...exportedManifest, checkedAt: heartbeat.checkedAt, sites: heartbeat.sites });
+assert.deepEqual(snapshot.manifest, { ...exportedManifest, datedResponseTimesSha256: sha256(JSON.stringify(snapshot.datedResponseTimes)) });
+const { isSummaryFresh, loadStatus } = await import("./monitor-data.mjs");
+const publishedAt = Date.parse(heartbeat.checkedAt);
+assert.ok(await isSummaryFresh(config, snapshot.summaryText, snapshot.heartbeat, snapshot, publishedAt));
+assert.equal(await isSummaryFresh(config, snapshot.summaryText, snapshot.heartbeat, snapshot, publishedAt + 20 * 60_000), false);
+console.log("Validated exported status snapshot and stale cutoff.");
+
+// A bad optional chart must not turn valid service-status checks into an outage.
+const originalFetch = globalThis.fetch;
+try {
+  const changed = structuredClone(snapshot);
+  const rows = JSON.parse(changed.summaryText);
+  Object.assign(rows[0], { uptimeDay: "101%", uptimeWeek: "bad", timeDay: -5, timeWeek: "12" });
+  changed.summaryText = JSON.stringify(rows);
+  changed.manifest.summarySha256 = changed.heartbeat.summarySha256 = sha256(changed.summaryText);
+  changed.manifest.datedResponseTimesSha256 = "0".repeat(64);
+  globalThis.fetch = async () => Response.json(changed);
+  const result = await loadStatus(config);
+  const first = result.sites.find(({slug}) => slug === rows[0].slug);
+  assert.equal(first.uptimeDay, "unknown");
+  assert.equal(first.uptimeWeek, "unknown");
+  assert.equal(first.timeDay, null);
+  assert.equal(first.timeWeek, null);
+  assert.deepEqual(result.chartData.latency[rows[0].slug], []);
+  assert.ok(result.chartData.availability[rows[0].slug].length > 0);
+} finally {
+  globalThis.fetch = originalFetch;
+}
+console.log("Validated malformed metrics and rejected an invalid latency checksum.");

@@ -57,9 +57,13 @@ const errors = [];
 let fresh = true;
 let rateLimited = false;
 let missingSummary = false;
+let useExportedSnapshot = false;
+let periodFixture = false;
+const artifactLatency = JSON.parse(await readFile(join(dir, "dated-response-times.json"), "utf8"));
 let historyFixture = "valid";
 let commitsRequests = 0;
-let fixtureNow = Date.now();
+const publishedAt = Date.parse(monitoringRecord.checkedAt);
+let fixtureNow = publishedAt;
 const hostileComment = '<img src=x onerror="window.statusPageXss=true">[click](javascript:alert(1))';
 let page;
 try {
@@ -75,18 +79,38 @@ try {
       const body = historyFixture === "partial" ? JSON.stringify({ [config.sites[0].slug]: [120] }) : "{";
       await route.fulfill({ status: 200, contentType: "application/json", body }); return;
     }
-    if (target.pathname.endsWith("/monitoring.json")) {
+    if (target.pathname.endsWith("/status-snapshot.json") && !useExportedSnapshot) {
+      if (missingSummary) { await route.fulfill({status: 404}); return; }
       const allSummary = config.sites.map((site) => ({ ...site, icon: `${origin}${prefix}/nwplus-logo.svg`, status: "up", uptime: "100%", uptimeDay: "100%", uptimeWeek: "98%", uptimeMonth: "97%", time: 120, timeDay: 120, timeWeek: 145, timeMonth: 180 }));
-      const summary = historyFixture === "partial" ? allSummary.slice(0, 1) : allSummary;
-      const body = {
+      const summary = allSummary;
+      const raw = JSON.stringify(summary);
+      const checkedAt = new Date(fresh ? fixtureNow : publishedAt).toISOString();
+      const heartbeat = {
         publisher: "grafana-cloud-status-publisher/v1",
         publisherVersion: 1,
         publisherWindowKey: 42,
-        summarySha256: createHash("sha256").update(JSON.stringify(summary)).digest("hex"),
+        checkedAt,
+        summarySha256: createHash("sha256").update(raw).digest("hex"),
         responseHistorySha256,
         availabilityHistorySha256,
+        sites: summary.map((site) => ({
+          ...site,
+          ...config.monitoring.sites.find((entry) => entry.slug === site.slug),
+          checkedAt,
+        })),
       };
-      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) }); return;
+      const { checkedAt: _checkedAt, sites: _sites, ...manifest } = heartbeat;
+      const times = [400, 45, 12, 3, 0.25].map((days) => new Date(Date.parse(monitoringRecord.checkedAt) - days * 86400000).toISOString());
+      const chartRows = (make) => Object.fromEntries(config.sites.map(({slug}) => [slug, times.map(make)]));
+      const datedResponseTimes = periodFixture ? chartRows((checkedAt) => ({checkedAt, ms: 125})) : artifactLatency;
+      const availability = periodFixture ? chartRows((checkedAt) => ({checkedAt, status: "up"})) : statusHistory;
+      const availabilityHistoryText = JSON.stringify(availability);
+      heartbeat.availabilityHistorySha256 = manifest.availabilityHistorySha256 = createHash("sha256").update(availabilityHistoryText).digest("hex");
+      manifest.datedResponseTimesSha256 = createHash("sha256").update(JSON.stringify(datedResponseTimes)).digest("hex");
+      await route.fulfill({json: {summaryText: raw, heartbeat, manifest, datedResponseTimes,
+        availabilityHistoryText: historyFixture !== "malformed" ? availabilityHistoryText : "{",
+        responseHistoryText: JSON.stringify(responseHistory)}});
+      return;
     }
     const response = await fetch(`${origin}${target.pathname}${target.search}`);
     await route.fulfill({ status: response.status, contentType: response.headers.get("content-type"), body: Buffer.from(await response.arrayBuffer()) });
@@ -95,12 +119,12 @@ try {
     window.chartTickLabels = new Set();
     const draw = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function(text, ...args) {
-      if (/^\d{2}-\d{2} \d{2}:\d{2}$/.test(text)) window.chartTickLabels.add(text);
+      if (/^\d{2}-\d{2} \d{2}:\d{2} UTC$/.test(text)) window.chartTickLabels.add(text);
       return draw.call(this, text, ...args);
     };
   });
   page = await context.newPage();
-  await page.clock.install();
+  await page.clock.install({ time: publishedAt });
   page.on("pageerror", (error) => errors.push(error.message));
   await context.route("https://api.github.com/**", async (route) => {
     const url = new URL(route.request().url());
@@ -117,32 +141,7 @@ try {
     }
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
   });
-  await context.route("https://raw.githubusercontent.com/**", async (route) => {
-    const url = new URL(route.request().url());
-    assert.match(url.toString(), /\/nwplus\/status\/main\//);
-    if (missingSummary && route.request().url().endsWith("summary.json")) {
-      await route.fulfill({ status: 404, body: "Not found" }); return;
-    }
-    const allSummary = config.sites.map((site) => ({ ...site, icon: `${origin}${prefix}/nwplus-logo.svg`, status: "up", uptime: "100%", uptimeDay: "100%", uptimeWeek: "98%", uptimeMonth: "97%", time: 120, timeDay: 120, timeWeek: 145, timeMonth: 180 }));
-    const summary = historyFixture === "partial" ? allSummary.slice(0, 1) : allSummary;
-    const raw = JSON.stringify(summary);
-    const checkedAt = new Date(fixtureNow - (fresh ? 0 : 3_600_000)).toISOString();
-    const heartbeat = {
-      publisher: "grafana-cloud-status-publisher/v1",
-      publisherVersion: 1,
-      publisherWindowKey: 42,
-      checkedAt,
-      summarySha256: createHash("sha256").update(raw).digest("hex"),
-      responseHistorySha256,
-      availabilityHistorySha256,
-      sites: summary.map((site) => ({
-        ...site,
-        ...config.monitoring.sites.find((entry) => entry.slug === site.slug),
-        checkedAt,
-      })),
-    };
-    await route.fulfill({ contentType: "application/json", body: route.request().url().endsWith("monitoring.json") ? JSON.stringify(heartbeat) : raw });
-  });
+  await context.route("https://raw.githubusercontent.com/**", (route) => route.abort());
   await page.goto(`${origin}${prefix}/`);
   await page.waitForLoadState("networkidle");
   await page.getByText("Monitoring checks completed recently.").waitFor();
@@ -233,21 +232,11 @@ try {
   await page.getByText("Monitoring checks completed recently.").waitFor();
   historyFixture = "partial";
   await page.reload();
-  await page.getByText("Monitoring updates are delayed. Current availability is unknown; values below are last recorded.").waitFor();
-  assert.equal(await page.locator(".live-status article").count(), 2);
-  assert.equal(await page.locator(".live-status article.unknown").count(), 2);
-  assert.equal(await page.locator(".availability-bar").count(), 1);
-  assert.equal(await page.locator(".availability-segment").count(), 1);
-  assert.equal(await page.locator(".sparkline").count(), 0);
-  await page.goto(`${origin}${prefix}/history/${config.sites[1].slug}`);
-  await page.getByRole("heading", { name: config.sites[1].name }).waitFor();
-  assert.equal(await page.locator("dl dd").nth(1).innerText(), "Unknown");
-  assert.equal(await page.getByText(/undefinedms/).count(), 0);
-  await page.goto(`${origin}${prefix}/`);
-  await page.getByText("Monitoring updates are delayed. Current availability is unknown; values below are last recorded.").waitFor();
+  await page.getByText("Monitoring checks completed recently.").waitFor();
+  assert.equal(await page.locator(".live-status .availability-segment").count(), Object.values(statusHistory).flat().length);
   historyFixture = "malformed";
   await page.reload();
-  await page.getByText("Monitoring updates are delayed. Current availability is unknown; values below are last recorded.").waitFor();
+  await page.getByText("Monitoring data unavailable; current availability is unknown.").waitFor();
   assert.equal(await page.locator(".availability-bar").count(), 0);
   assert.equal(await page.locator(".sparkline").count(), 0);
   historyFixture = "valid";
@@ -264,6 +253,7 @@ try {
   await page.clock.fastForward(21 * 60_000);
   await page.getByText(/Monitoring updates are delayed/).waitFor();
   assert.equal(await page.locator(".live-status article.up").count(), 0);
+  assert.deepEqual(await page.locator(".live-status .status-badge").allTextContents(), config.sites.map(() => "unknown"));
   assert.equal(await page.locator(".live-status article.unknown").count(), 2);
   assert.equal(await page.locator(".availability-bar").count(), 2);
   await page.locator(".history-link").first().click();
@@ -284,8 +274,33 @@ try {
   missingSummary = true;
   await page.evaluate(() => localStorage.clear());
   await page.goto(`${origin}${prefix}/`);
-  await page.getByText("Monitoring data unavailable; current availability is unknown.").waitFor();
+  await page.getByText("Monitoring data unavailable; current availability is unknown.", { exact: true }).waitFor();
+  assert.equal(await page.locator(".live-status article.unknown").count(), config.sites.length);
   assert.equal(await page.locator(".live-status article.up").count(), 0);
+  missingSummary = false;
+  useExportedSnapshot = true;
+  await page.clock.setSystemTime(new Date(monitoringRecord.checkedAt));
+  const snapshotResponse = page.waitForResponse((response) => response.url().endsWith("/status-snapshot.json"));
+  await page.reload();
+  const actualSnapshot = await snapshotResponse;
+  assert.equal(actualSnapshot.status(), 200);
+  assert.equal(await actualSnapshot.text(), await readFile(join(dir, "status-snapshot.json"), "utf8"));
+  await page.getByText("Monitoring checks completed recently.").waitFor();
+  assert.equal(await page.locator(".live-status article").count(), config.sites.length);
+  assert.equal(await page.locator(".live-status article.unknown").count(), 0);
+  useExportedSnapshot = false;
+  periodFixture = true;
+  for (const {slug} of config.sites) {
+    await page.goto(`${origin}${prefix}/history/${slug}`);
+    for (const [window, count] of [["Day", 1], ["Week", 2], ["Month", 3], ["Year", 4], ["Day", 1]]) {
+      await page.getByLabel("Statistics period").selectOption(window);
+      await page.getByText(`${count} recorded checks in the selected period.`, {exact: false}).waitFor();
+      await page.getByText(`${count} recorded samples ·`, {exact: false}).waitFor();
+      assert.equal(await page.locator(".uptime-history .availability-segment").count(), count);
+      assert.match(await page.locator(".uptime-history .availability-segment").first().getAttribute("title"), /UTC: up$/);
+      assert.ok((await page.locator(".uptime-history .availability-scale span").allTextContents()).every((label) => label.endsWith(" UTC")));
+    }
+  }
   assert.deepEqual(errors, []);
   console.log("Browser checks passed: healthy/stale data, escaped incident comments, credential-free rate limits, desktop and mobile.");
 } catch (error) {

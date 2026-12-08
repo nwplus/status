@@ -105,32 +105,42 @@ export async function isSummaryFresh(config, summaryText, heartbeat, staticArtif
 }
 
 export async function loadStatus(config) {
-  const historyBase = `https://raw.githubusercontent.com/${config.owner}/${config.repo}/main/history`;
-  const summaryResponse = await fetch(`${historyBase}/summary.json`, { cache: "no-store" });
-  if (!summaryResponse.ok) throw new Error("Status summary unavailable");
-  const summaryText = await summaryResponse.text();
-  const sites = JSON.parse(summaryText);
-  if (!Array.isArray(sites)) throw new Error("Invalid status summary");
+  let sites = [];
   let fresh = false;
+  let chartData = { availability: {}, latency: {} };
   try {
-    const pageBase = publicSiteBase(config);
-    const [heartbeatResponse, manifestResponse, availabilityResponse, responseHistoryResponse] = await Promise.all([
-      fetch(`${historyBase}/monitoring.json`, { cache: "no-store" }),
-      fetch(`${pageBase}/monitoring.json`, { cache: "no-store" }),
-      fetch(`${pageBase}/status-history.json`, { cache: "no-store" }),
-      fetch(`${pageBase}/response-times.json`, { cache: "no-store" }),
-    ]);
-    if (heartbeatResponse.ok && manifestResponse.ok && availabilityResponse.ok && responseHistoryResponse.ok) {
-      fresh = await isSummaryFresh(config, summaryText, await heartbeatResponse.json(), {
-        manifest: await manifestResponse.json(),
-        availabilityHistoryText: await availabilityResponse.text(),
-        responseHistoryText: await responseHistoryResponse.text(),
-      });
-    }
-  } catch { /* Missing or invalid publisher/page data leaves the last recorded values unknown. */ }
-  const completeSites = config.sites.map((configuredSite) => {
-    const current = sites.find((site) => site.slug === configuredSite.slug);
-    return current || { ...configuredSite, status: "unknown", code: 0 };
-  });
-  return { sites: completeSites, fresh };
+    const response = await fetch(`${publicSiteBase(config)}/status-snapshot.json`, { cache: "no-store" });
+    if (!response.ok) throw new Error("Status snapshot unavailable");
+    const { summaryText, heartbeat, manifest, availabilityHistoryText, responseHistoryText, datedResponseTimes } = await response.json();
+    const parsed = JSON.parse(summaryText);
+    if (!Array.isArray(parsed)) throw new Error("Invalid status summary");
+    const checkedAt = Date.parse(heartbeat?.checkedAt);
+    const artifacts = { manifest, availabilityHistoryText, responseHistoryText };
+    if (!await isSummaryFresh(config, summaryText, heartbeat, artifacts, checkedAt)) throw new Error("Invalid status publication");
+    sites = parsed.map((row) => {
+      const result = { ...row };
+      for (const suffix of ["", "Day", "Week", "Month", "Year"]) {
+        const uptime = row["uptime" + suffix];
+        const time = row["time" + suffix];
+        result["uptime" + suffix] = typeof uptime === "string" && /^\d+(?:\.\d+)?%$/.test(uptime) && Number(uptime.slice(0, -1)) <= 100 ? uptime : "unknown";
+        result["time" + suffix] = Number.isFinite(time) && time >= 0 ? time : null;
+      }
+      return result;
+    });
+    const availability = JSON.parse(availabilityHistoryText);
+    const points = (rows, valid) => Array.isArray(rows) ? rows.filter((point) => Number.isFinite(Date.parse(point?.checkedAt)) && valid(point)) : [];
+    const verifiedLatency = validHash(manifest.datedResponseTimesSha256) && datedResponseTimes &&
+      await sha256Hex(JSON.stringify(datedResponseTimes)) === manifest.datedResponseTimesSha256 ? datedResponseTimes : null;
+    chartData = {
+      availability: Object.fromEntries(config.sites.map(({slug}) => [slug, points(availability?.[slug], (p) => ["up", "down", "degraded", "unknown"].includes(p.status))])),
+      latency: Object.fromEntries(config.sites.map(({slug}) => [slug, points(verifiedLatency?.[slug], (p) => Number.isFinite(p.ms) && p.ms >= 0)])),
+    };
+    fresh = await isSummaryFresh(config, summaryText, heartbeat, { manifest, availabilityHistoryText, responseHistoryText });
+  } catch { /* Never mark unavailable or invalid data current. */ }
+  return {
+    sites: config.sites.map((site) => sites.find((row) => row?.slug === site.slug) || { ...site, status: "unknown", code: 0 }),
+    fresh,
+    chartData,
+    available: sites.length > 0,
+  };
 }

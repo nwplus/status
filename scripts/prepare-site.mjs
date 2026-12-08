@@ -101,32 +101,28 @@ function validHash(value) {
 }
 
 async function loadMonitoringManifest() {
-  try {
     const record = JSON.parse(await readFile(join(root, "history/monitoring.json"), "utf8"));
     if (!TRUSTED_MONITOR_PUBLISHERS.has(record?.publisher) || record.publisherVersion !== 1 ||
         !Number.isInteger(record.publisherWindowKey) || !validHash(record.summarySha256) ||
-        !validHash(record.responseHistorySha256) || !validHash(record.availabilityHistorySha256)) return {};
+        !validHash(record.responseHistorySha256) || !validHash(record.availabilityHistorySha256)) throw new Error("Invalid monitoring publication manifest");
     const summaryText = await readFile(join(root, "history/summary.json"), "utf8");
     if (sha256Hex(summaryText) !== record.summarySha256 ||
         sha256Hex(JSON.stringify(responseHistory)) !== record.responseHistorySha256 ||
         sha256Hex(JSON.stringify(availabilityHistory)) !== record.availabilityHistorySha256) {
       throw new Error("Monitoring publication hashes do not match the generated history files");
     }
-    return {
+    return { summaryText, checkedAt: record.checkedAt, sites: record.sites, manifest: {
       publisher: record.publisher,
       publisherVersion: record.publisherVersion,
       publisherWindowKey: record.publisherWindowKey,
       summarySha256: record.summarySha256,
       responseHistorySha256: record.responseHistorySha256,
       availabilityHistorySha256: record.availabilityHistorySha256,
-    };
-  } catch (error) {
-    if (error.message === "Monitoring publication hashes do not match the generated history files") throw error;
-    return {};
-  }
+    } };
 }
 
-const monitoringManifest = await loadMonitoringManifest();
+const publication = await loadMonitoringManifest();
+const monitoringManifest = publication.manifest;
 
 async function replaceOnce(path, before, after) {
   const target = join(site, path);
@@ -186,7 +182,16 @@ await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<scrip
 
   export let slug;
   let loading = true;
-  let checks = [];
+  export let statsWindow = "Day";
+  export let chartData = null;
+  $: allChecks = chartData?.availability?.[slug] || [];
+  const withinPeriod = (rows, period) => {
+    const end = Date.now();
+    const cutoff = end - ({ Day: 1, Week: 7, Month: 30, Year: 365 }[period] || 1) * 86400000;
+    return rows.filter((row) => { const time = Date.parse(row.checkedAt); return time >= cutoff && time <= end; });
+  };
+
+  $: checks = withinPeriod(allChecks, statsWindow);
   let siteName = slug;
 
   function checkLabel(check, index) {
@@ -201,23 +206,7 @@ await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<scrip
     return siteName + " uptime history, oldest to newest: " + checks.map(checkLabel).join(", ");
   }
 
-  onMount(async () => {
-    const site = config.sites.find((candidate) => candidate.slug === slug);
-    if (site) siteName = site.name;
-    try {
-      const response = await fetch(config.path + "/status-history.json", { cache: "no-store" });
-      if (!response.ok) throw new Error("Uptime history unavailable");
-      const data = await response.json();
-      checks = Array.isArray(data[slug])
-        ? data[slug]
-          .map((check) => typeof check === "string" ? { status: check } : check)
-          .filter((check) => check && ["up", "degraded", "down", "unknown"].includes(check.status) && (!check.checkedAt || Number.isFinite(Date.parse(check.checkedAt))))
-        : [];
-    } catch {
-      checks = [];
-    }
-    loading = false;
-  });
+  $: siteName = config.sites.find((site) => site.slug === slug)?.name || slug;
 </script>
 
 <style>
@@ -252,25 +241,26 @@ await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<scrip
 </style>
 
 <section class="uptime-history">
-  {#if loading}
+  {#if !chartData}
     <Loading />
   {:else if checks.length}
     <h2>Uptime history</h2>
+    <p>{checks.length} recorded checks in the selected period. Each segment is one check, not continuous uptime.</p>
     <div class="availability-link" role="img" aria-label={historyLabel()}>
       <span class="availability-bar" aria-hidden="true">
-        {#each checks as check}
-          <span class={"availability-segment " + check.status} title={check.status}></span>
+        {#each checks as check, index}
+          <span class={"availability-segment " + check.status} title={checkLabel(check, index)}></span>
         {/each}
       </span>
-      <span class="availability-scale" aria-hidden="true"><span>Older</span><span>Recent</span></span>
+      <span class="availability-scale" aria-hidden="true"><span>{checkLabel(checks[0], 0).split(": ")[0]}</span><span>{checkLabel(checks[checks.length - 1], checks.length - 1).split(": ")[0]}</span></span>
     </div>
   {:else}
-    <p role="status">Uptime history unavailable.</p>
+    <p role="status">No timestamped availability checks in the selected period.</p>
   {/if}
 </section>
 `);
 await replaceOnce("src/components/LiveStatus.svelte", '  import { createOctokit, handleError } from "../utils/createOctokit";', "");
-await replaceOnce("src/components/LiveStatus.svelte", '  let loading = true;', '  let loading = true;\n  let monitorFresh = false;\n  import { loadStatus } from "../utils/monitor-data.mjs";');
+await replaceOnce("src/components/LiveStatus.svelte", '  let loading = true;', '  let loading = true;\n  let monitorFresh = false;\n  let monitorAvailable = false;\n  import { loadStatus } from "../utils/monitor-data.mjs";');
 await replaceOnce("src/components/LiveStatus.svelte", `  const octokit = createOctokit();
   const owner = config.owner;
   const repo = config.repo;
@@ -335,24 +325,7 @@ await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  le
     return site.name + " recent availability history, oldest to newest: " + timeline + ". " + summary + ". Open full history.";
   }
 
-  async function loadAvailabilityHistory() {
-    try {
-      const response = await fetch(config.path + "/status-history.json", { cache: "no-store" });
-      if (!response.ok) throw new Error("Availability history unavailable");
-      const data = await response.json();
-      availabilityHistory = Object.fromEntries(config.sites.map((site) => [
-        site.slug,
-        Array.isArray(data[site.slug])
-          ? data[site.slug]
-            .map((check) => typeof check === "string" ? { status: check } : check)
-            .filter((check) => check && ["up", "degraded", "down", "unknown"].includes(check.status) && (!check.checkedAt || Number.isFinite(Date.parse(check.checkedAt))))
-            .slice(-28)
-          : [],
-      ]));
-    } catch {
-      availabilityHistory = {};
-    }
-  }`);
+`);
 await replaceOnce("src/components/LiveStatus.svelte", `        {#if site.showAverageResponseTime === undefined || site.showAverageResponseTime}
           <div>
             {@html config.i18n.averageResponseTime.split("$TIME")[0]}
@@ -385,9 +358,10 @@ await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
       try {
         const result = await loadStatus(config);
         sites = result.sites;
+        monitorAvailable = result.available;
         monitorFresh = result.fresh;
-        loadAvailabilityHistory();
-      } catch { monitorFresh = false; }
+        availabilityHistory = result.chartData.availability;
+      } catch { monitorFresh = false; monitorAvailable = false; }
       loading = false;
       if (form) form.classList.remove("changed");
     }
@@ -396,7 +370,7 @@ await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
     return () => clearInterval(timer);
   });`);
 await replaceOnce("src/components/LiveStatus.svelte", '  {:else if sites.length}', `  {:else if sites.length}
-    <p role="status">{monitorFresh ? "Monitoring checks completed recently." : "Monitoring updates are delayed. Current availability is unknown; values below are last recorded."}</p>`);
+    <p role="status">{monitorFresh ? "Monitoring checks completed recently." : monitorAvailable ? "Monitoring updates are delayed. Current availability is unknown; values below are last recorded." : "Monitoring data unavailable; current availability is unknown."}</p>`);
 await replaceOnce("src/components/LiveStatus.svelte", 'class={`${site.status} link graph`}', 'class={`${monitorFresh ? site.status : "unknown"} graph`}');
 await replaceOnce("src/components/LiveStatus.svelte", '<a href={`${config.path}/history/${site.slug}`}>{site.name}</a>', '<a href={`${config.path}/history/${site.slug}`}>{site.name}</a> <span class="status-badge">{monitorFresh ? site.status : "unknown"}</span>');
 await replaceOnce("src/components/LiveStatus.svelte", `    {/each}
@@ -597,6 +571,7 @@ await replaceOnce("src/components/Summary.svelte", `  onMount(async () => {
     async function refresh() {
       try {
         const result = await loadStatus(config);
+        chartData = result.chartData;
         summary = result.sites.find((site) => site.slug === slug);
         monitorFresh = result.fresh;
       } catch {
@@ -616,7 +591,8 @@ await replaceOnce("src/components/Summary.svelte", `      <span class={\`tag \${
       </span>`);
 await replaceOnce("src/components/Summary.svelte", "      <dd>{summary.time}{config.i18n.ms}</dd>", "      <dd>{summary.time == null ? \"Unknown\" : summary.time + config.i18n.ms}</dd>");
 await replaceOnce("src/components/Summary.svelte", "  let monitorFresh = false;", `  let monitorFresh = false;
-  let statsWindow = "Day";
+  export let statsWindow = "Day";
+  export let chartData = null;
   const windows = { Day: config.i18n.statusPeriodDay || "24 hours", Week: config.i18n.statusPeriodWeek || "7 days", Month: config.i18n.statusPeriodMonth || "30 days", Year: config.i18n.statusPeriodYear || "365 days" };`);
 const summaryPath = join(site, "src/components/Summary.svelte");
 let periodSummary = await readFile(summaryPath, "utf8");
@@ -638,39 +614,34 @@ await writeFile(join(site, "src/components/Graph.svelte"), `<script>
   import config from "../data/config.json";
   import Line from "svelte-chartjs/src/Line.svelte";
   export let slug;
-  let samples = {};
-  let unavailable = false;
-  let loading = true;
+  export let chartData = null;
   let width = 800;
-  $: points = samples[slug] || [];
+  export let statsWindow = "Day";
+  const withinPeriod = (rows, period) => {
+    const end = Date.now();
+    const cutoff = end - ({ Day: 1, Week: 7, Month: 30, Year: 365 }[period] || 1) * 86400000;
+    return rows.filter((row) => { const time = Date.parse(row.checkedAt); return time >= cutoff && time <= end; });
+  };
+  $: points = withinPeriod(chartData?.latency?.[slug] || [], statsWindow);
   const dateLabel = (point) => point.checkedAt.slice(0, 16).replace("T", " ");
-  onMount(async () => {
-    try {
-      const res = await fetch(config.path + "/dated-response-times.json", { cache: "no-store" });
-      if (!res.ok) throw new Error("Response history unavailable");
-      {
-        const raw = await res.json();
-        samples = Object.fromEntries(config.sites.map(({ slug }) => [slug, Array.isArray(raw?.[slug]) ? raw[slug].filter((point) => typeof point?.checkedAt === "string" && Number.isFinite(Date.parse(point.checkedAt)) && Number.isFinite(point.ms) && point.ms >= 0) : []]));
-      }
-    } catch { unavailable = true; } finally { loading = false; }
-  });
 </script>
 <section bind:clientWidth={width}>
   <h2>{config.i18n.statusRecentResponseTimes || "Recent response times (UTC)"}</h2>
   {#if points.length}
     <p>{points.length} recorded samples · oldest contributing probe time: {dateLabel(points[0])} to {dateLabel(points[points.length - 1])} UTC</p>
-    {#key slug}
-      <Line {width} height={320} data={{labels: points.map(dateLabel), datasets: [{label: config.i18n.responseTimeMs, data: points.map((point) => ({x: Date.parse(point.checkedAt), y: point.ms})), borderColor: config.graphBorderColor || "#1abc9c", backgroundColor: config.graphBackgroundColor || "#89e0cf", fill: false, tension: 0}]}} options={{responsive: true, scales: {x: {type: "linear", ticks: {maxTicksLimit: 4, callback: (value) => new Date(value).toISOString().slice(5, 16).replace("T", " ")}}}}} />
+    {#key slug + statsWindow}
+      <Line {width} height={320} data={{labels: points.map(dateLabel), datasets: [{label: config.i18n.responseTimeMs, data: points.map((point) => ({x: Date.parse(point.checkedAt), y: point.ms})), borderColor: config.graphBorderColor || "#1abc9c", backgroundColor: config.graphBackgroundColor || "#89e0cf", fill: false, tension: 0}]}} options={{responsive: true, scales: {x: {type: "linear", ticks: {maxTicksLimit: 4, callback: (value) => new Date(value).toISOString().slice(5, 16).replace("T", " ") + " UTC"}}}}} />
     {/key}
-  {:else if loading}
+  {:else if !chartData}
     <p>{config.i18n.statusResponseLoading || "Loading response times…"}</p>
   {:else}
-    <p>{unavailable ? (config.i18n.statusResponseError || "Response history could not be loaded.") : (config.i18n.statusResponseEmpty || "No timestamped response measurements available.")}</p>
+    <p>{(config.i18n.statusResponseEmpty || "No timestamped response measurements available.")}</p>
   {/if}
 </section>
 `);
-await replaceOnce("src/routes/history/[number].svelte", '  import Graph from "../../components/Graph.svelte";\n', '  import Graph from "../../components/Graph.svelte";\n  import AvailabilityHistory from "../../components/AvailabilityHistory.svelte";\n');
-await replaceOnce("src/routes/history/[number].svelte", "<Summary {slug} />\n", "<Summary {slug} />\n<AvailabilityHistory {slug} />\n");
+await replaceOnce("src/routes/history/[number].svelte", '  import Graph from "../../components/Graph.svelte";\n', '  import Graph from "../../components/Graph.svelte";\n  import AvailabilityHistory from "../../components/AvailabilityHistory.svelte";\n  let statsWindow = "Day";\n  let chartData = null;\n');
+await replaceOnce("src/routes/history/[number].svelte", "<Summary {slug} />\n", "<Summary {slug} bind:statsWindow bind:chartData />\n<AvailabilityHistory {slug} {statsWindow} {chartData} />\n");
+await replaceOnce("src/routes/history/[number].svelte", "<Graph {slug} />", "<Graph {slug} {statsWindow} {chartData} />");
 // Background PNG generation is excluded; compact availability points are exported for the cards.
 const livePath = join(site, "src/components/LiveStatus.svelte");
 const liveSource = await readFile(livePath, "utf8");
@@ -700,6 +671,18 @@ for (const revision of summaryRevisions) {
     seen.set(time, { checkedAt: new Date(time).toISOString(), ms: row.responseTime });
   }
 }
-await writeFile(join(site, "static/dated-response-times.json"), JSON.stringify(Object.fromEntries(
+const datedResponseTimes = Object.fromEntries(
   Object.entries(datedResponses).map(([slug, values]) => [slug, [...values.entries()].sort(([a], [b]) => a - b).map(([, point]) => point)]),
-)));
+);
+
+await writeFile(join(site, "static/dated-response-times.json"), JSON.stringify(datedResponseTimes));
+
+// Ship one coherent publication so browsers never mix Pages and GitHub revisions.
+await writeFile(join(site, "static/status-snapshot.json"), JSON.stringify({
+  datedResponseTimes,
+  summaryText: publication.summaryText,
+  heartbeat: { ...monitoringManifest, checkedAt: publication.checkedAt, sites: publication.sites },
+  manifest: { ...monitoringManifest, datedResponseTimesSha256: sha256Hex(JSON.stringify(datedResponseTimes)) },
+  availabilityHistoryText: JSON.stringify(availabilityHistory),
+  responseHistoryText: JSON.stringify(responseHistory),
+}));
