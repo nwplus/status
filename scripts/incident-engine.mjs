@@ -75,7 +75,14 @@ export function evaluate(state, observations, now, settings = defaults) {
     const service = next.services[slug] ||= {signals: {}, episode: null};
     // Preserve an already-authorized recovery from an older persisted state too.
     if (service.episode?.recoveredAt) queueRecovery(service, service.episode, service.episode.recoveredAt);
-    for (const kind of ["probe", "server"]) service.signals[kind] = advance(service.signals[kind], rows[kind], now, p);
+    for (const kind of ["probe", "server"]) {
+      const signal = advance(service.signals[kind], rows[kind], now, p);
+      const resolvedAt = time(service.lastResolution?.at);
+      // A different cause may already be bad when an epoch resolves. Require a fresh
+      // post-resolution streak instead of permanently rejecting its older start.
+      if (signal.valid && signal.value === "bad" && time(signal.badSince) <= resolvedAt && time(signal.at) > resolvedAt) signal.badSince = signal.at;
+      service.signals[kind] = signal;
+    }
     const triggering = ["probe", "server"].filter((kind) => {
       const signal = service.signals[kind];
       return signal.valid && signal.value === "bad" && signal.badSince && time(signal.at) - time(signal.badSince) >= p.sustainMs;

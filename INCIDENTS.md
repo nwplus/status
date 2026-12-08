@@ -43,6 +43,12 @@ incomplete, stale or replayed data cannot undo this transition. A later server
 activation requires a NEW source-qualified sustained bad streak after recovery,
 with a different epoch ID, not the presence of an unclosed GitHub record.
 
+If a different cause is already bad when the earlier epoch resolves, its next
+fresh post-resolution observation starts a new qualification streak. The full
+ten-minute sustain window must then be met again. This prevents an earlier
+start time from suppressing that cause forever, without reviving the resolved
+epoch; replays do not advance the new streak and unknown data interrupts it.
+
 The active epoch's notification authorization and immutable old recovery records
 are independent of issue delivery. A failed/ambiguous close leaves the old issue
 queued, not the detector active. Its one recovery comment says Monitoring while

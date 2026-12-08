@@ -113,3 +113,53 @@ test("legacy resolved transport state cannot replay an obsolete active intent wi
  const wire=[];await publishMetrics(state,rows(25,"unknown","unknown"),clock(25),["portal"],{save:async()=>{},deliver:async(batch)=>wire.push(...batch)});
  assert.ok(wire.every(r=>r.value===0));
 });
+
+
+test("server errors spanning probe recovery qualify a distinct epoch after fresh post-resolution observations",async(t)=>{
+ for(const serverStart of [15,20])for(const failClose of [false,true])await t.test(`serverStart=${serverStart}, pendingClose=${failClose}`,async()=>{
+  let state=initialState();const transportState=transport(),wire=[];transportState.setFailClose(failClose);
+  const save=async()=>{},deliver=async(batch)=>wire.push(...batch);let probeEpoch,serverEpoch,activatedAt;
+  for(const minute of [0,5,10,15,20,25,30,35,40,45,50,55,60]){
+   const observation=rows(minute,minute>=serverStart?"bad":"healthy",minute<15?"bad":"healthy");
+   state=evaluate(state,observation,clock(minute));
+   if(minute===10){probeEpoch=state.services.portal.episode.id;assert.deepEqual(state.services.portal.episode.causes,["probe"]);}
+   if(minute===20){assert.equal(state.services.portal.episode,null);assert.equal(state.services.portal.lastResolution.episodeId,probeEpoch);}
+   if(state.services.portal.episode?.causes.includes("server")){
+    serverEpoch??=state.services.portal.episode.id;activatedAt??=minute;
+    assert.equal(state.services.portal.episode.id,serverEpoch);assert.notEqual(serverEpoch,probeEpoch);
+   }
+   try{await reconcile(state,{github:transportState.github,save,config,enabled:true});}
+   catch(error){assert.equal(failClose,true);assert.match(error.message,/injected closeIssue failure/);}
+   await publishMetrics(state,observation,clock(minute),["portal"],{save,deliver});
+   // JSON persistence must not lose rebased qualification or revive the resolved probe epoch.
+   state=JSON.parse(JSON.stringify(state));
+  }
+  assert.equal(activatedAt,35);assert.equal(state.services.portal.episode.id,serverEpoch);
+  assert.deepEqual(transportState.creates,[1,2]);assert.equal(transportState.issues[1].state,"open");
+  assert.equal(transportState.issues[0].state,failClose?"open":"closed");
+  assert.equal(wire.at(-1).value,1);assert.equal(wire.at(-1).episodeId,serverEpoch);
+  assert.ok(transportState.closes.every(number=>number===1));
+ });
+});
+
+
+test("cross-cause requalification still requires a complete fresh streak after an unknown gap",async()=>{
+ let state=initialState();const transportState=transport(),wire=[];transportState.setFailClose(false);
+ const save=async()=>{},deliver=async(batch)=>wire.push(...batch);let priorEpoch;
+ const sequence=[
+  [0,rows(0,"healthy","bad")],[5,rows(5,"healthy","bad")],[10,rows(10,"healthy","bad")],
+  [15,rows(15)],[20,rows(20)],[25,rows(25)],[26,rows(25)],
+  [30,rows(30,"unknown")],[35,rows(35)],[40,rows(40)],[45,rows(45)],
+ ];
+ for(const [minute,observation]of sequence){
+  state=evaluate(state,observation,clock(minute));
+  if(minute===10)priorEpoch=state.services.portal.episode.id;
+  if(minute>=20&&minute<45)assert.equal(state.services.portal.episode,null);
+  await reconcile(state,{github:transportState.github,save,config,enabled:true});
+  await publishMetrics(state,observation,clock(minute),["portal"],{save,deliver});
+  if(minute>=20&&minute<45)assert.ok(wire.every(sample=>sample.value===0));
+ }
+ assert.notEqual(state.services.portal.episode.id,priorEpoch);
+ assert.equal(state.services.portal.episode.startedAt,iso(35));
+ assert.deepEqual(transportState.creates,[1,2]);assert.equal(wire.at(-1).value,1);
+});
