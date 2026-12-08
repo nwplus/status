@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "configured": true,
+  "checkedAt": "2026-12-08T15:00:00.000Z",
+  "window": {
+    "seconds": 900,
+    "startedAt": "2026-12-08T14:45:00.000Z",
+    "complete": true
+  },
+  "server": {
+    "requestCount": 100,
+    "error5xxCount": 5,
+    "throttle429Count": 10,
+    "client4xxCount": 15,
+    "failureRatio": 0.15,
+    "categories": {
+      "auth": 5,
+      "validation": 0,
+      "ctf": 0,
+      "notFound": 0,
+      "other": 10
+    },
+    "lastObservedAt": "2026-12-08T15:00:00.000Z"
+  },
+  "reported": {
+    "batchCount": 1,
+    "eventCount": 2,
+    "bytes": 120,
+    "window": {
+      "seconds": 3600,
+      "startedAt": "2026-12-08T14:00:00.000Z"
+    },
+    "lastReceivedAt": "2026-12-08T15:00:00.000Z",
+    "byKind": {
+      "react": 2
+    },
+    "byOperation": {
+      "application": 2
+    },
+    "byStatus": {
+      "0": 2
+    }
+  },
+  "impact": {
+    "status": "none",
+    "source": "server",
+    "reason": "no-trusted-spike"
+  }
+}

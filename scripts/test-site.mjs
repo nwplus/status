@@ -22,6 +22,7 @@ if (trustedPublisher && monitoringRecord.publisherVersion === 1 && Number.isInte
     summarySha256: monitoringRecord.summarySha256,
     responseHistorySha256: monitoringRecord.responseHistorySha256,
     availabilityHistorySha256: monitoringRecord.availabilityHistorySha256,
+    ...(monitoringRecord.errorHistorySha256 === undefined ? {} : {errorHistorySha256: monitoringRecord.errorHistorySha256}),
   });
 } else {
   assert.deepEqual(exportedManifest, {});
@@ -550,3 +551,5 @@ try {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));
 }
+
+await import("./test-error-history.mjs");

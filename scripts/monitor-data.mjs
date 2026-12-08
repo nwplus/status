@@ -1,3 +1,4 @@
+import { readErrorHistory } from "./error-data.mjs";
 export const MONITOR_PUBLISHER = "grafana-cloud-status-publisher/v1";
 const LEGACY_MONITOR_PUBLISHER = "upptime-legacy-fallback/v1";
 const TRUSTED_MONITOR_PUBLISHERS = new Set([MONITOR_PUBLISHER, LEGACY_MONITOR_PUBLISHER]);
@@ -104,14 +105,34 @@ export async function isSummaryFresh(config, summaryText, heartbeat, staticArtif
   });
 }
 
+async function readSnapshot(response) {
+  const limit = 16 * 1024 * 1024;
+  if (Number(response.headers.get("content-length")) > limit) throw new Error("Status snapshot exceeds byte limit");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8", {fatal: true});
+  let text = "", size = 0, timer;
+  const deadline = new Promise((_, reject) => {timer = setTimeout(() => {reader.cancel().catch(() => {}); reject(new Error("Status snapshot timed out"));}, 10000);});
+  try {
+    while (true) {
+      const {done, value} = await Promise.race([reader.read(), deadline]);
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) throw new Error("Status snapshot exceeds byte limit");
+      text += decoder.decode(value, {stream: true});
+    }
+    return JSON.parse(text + decoder.decode());
+  } finally {clearTimeout(timer); reader.cancel().catch(() => {});}
+}
+
 export async function loadStatus(config) {
+  let errors = {state: "loading", history: null};
   let sites = [];
   let fresh = false;
   let chartData = { availability: {}, latency: {} };
   try {
     const response = await fetch(`${publicSiteBase(config)}/status-snapshot.json`, { cache: "no-store" });
     if (!response.ok) throw new Error("Status snapshot unavailable");
-    const { summaryText, heartbeat, manifest, availabilityHistoryText, responseHistoryText, datedResponseTimes, datedAvailability } = await response.json();
+    const { summaryText, heartbeat, manifest, availabilityHistoryText, responseHistoryText, datedResponseTimes, datedAvailability, errorHistory } = await readSnapshot(response);
     const parsed = JSON.parse(summaryText);
     if (!Array.isArray(parsed)) throw new Error("Invalid status summary");
     const checkedAt = Date.parse(heartbeat?.checkedAt);
@@ -139,11 +160,14 @@ export async function loadStatus(config) {
       latency: Object.fromEntries(config.sites.map(({slug}) => [slug, points(verifiedLatency?.[slug], (p) => Number.isFinite(p.ms) && p.ms >= 0)])),
     };
     fresh = await isSummaryFresh(config, summaryText, heartbeat, { manifest, availabilityHistoryText, responseHistoryText });
-  } catch { /* Never mark unavailable or invalid data current. */ }
+    try { errors = await readErrorHistory(errorHistory, heartbeat, manifest, config.sites.map((s) => s.slug)); }
+    catch { errors = {state: "invalid-history", history: null}; }
+  } catch { errors = {state: "unavailable", history: null}; /* Never mark unavailable or invalid data current. */ }
   return {
     sites: config.sites.map((site) => sites.find((row) => row?.slug === site.slug) || { ...site, status: "unknown", code: 0 }),
     fresh,
-    chartData,
+    errors,
+    chartData: {...chartData, errors},
     available: sites.length > 0,
   };
 }

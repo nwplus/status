@@ -22,3 +22,12 @@ Current repository: `nwplus/status`, public. The organization created a new empt
 - [ ] Verify incident history at the custom domain and recheck monitor results. Keep duplicate Slack alerts disabled while Grafana owns notifications.
 
 Use `nwplus.github.io` as the Pages DNS target once the site is ready. Never leave a dangling custom-domain record. No DNS change is performed by this checklist.
+
+## Error-history follow-up
+
+Read-only timestamped charts and the version-1 optional history contract are
+implemented locally, not published or activated. Existing production ownership,
+credentials, cadence, impact settings and deployment are unchanged. Independent
+review of both repositories and supported full-access pixel review are pending;
+publication/configuration requires separate approval. See CONTRACT.md. This
+follow-up makes no claim about Worker CPU headroom or account quota capacity.

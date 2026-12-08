@@ -87,6 +87,26 @@ changes, keeping both graphs current.
 
 Template provenance: `upptime/upptime@c1e8c45b3559ad332a16ecf1789e67bd811e9d3e` (2026-11-23). Application code and status-page source remain separate deployments.
 
+## Application error history
+
+Implemented locally, not published or activated. The detail page adds an
+independently configured read-only 24h/7d history: server 5xx rate and request
+volume, separate 429 throttles, and a distinct untrusted browser count chart.
+Rolling-window definitions, actual coverage, warm-up/restart, stale values,
+no traffic and unknown gaps remain explicit. Exact source clocks are accessible
+by keyboard. Optional-data failure never changes independently valid availability.
+
+[CONTRACT.md](CONTRACT.md) defines the version-1 schema, matching publisher paths,
+fixture, hashes and limits. The active file is capped at seven days, 2,016 samples
+and 700 KiB; Git history may retain older public aggregates. There is no backfill.
+Both display and status-impact targeting remain unconfigured by default.
+
+Run `node --test scripts/error-history.test.mjs scripts/error-data.test.mjs` after
+preparing the locked source, then `node scripts/test-error-history.mjs` after
+export. Existing export validators and browser checks remain required. No new
+dependencies or workflow/configuration changes are part of this increment.
+Independent full-access pixel review and separate publication approval are pending.
+
 ## Organization setup
 
 See [TRANSFER.md](TRANSFER.md) for organization access and activation tasks. The initial personal bootstrap was copied into the club's new repository; no GitHub ownership transfer is required.

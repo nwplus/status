@@ -37,6 +37,7 @@ if (trustedPublisher && monitoringRecord.publisherVersion === 1 && Number.isInte
     summarySha256: monitoringRecord.summarySha256,
     responseHistorySha256: monitoringRecord.responseHistorySha256,
     availabilityHistorySha256: monitoringRecord.availabilityHistorySha256,
+    ...(monitoringRecord.errorHistorySha256 === undefined ? {} : {errorHistorySha256: monitoringRecord.errorHistorySha256}),
   });
 } else {
   assert.deepEqual(exportedManifest, {});
@@ -153,3 +154,14 @@ try {
   globalThis.fetch = originalFetch;
 }
 console.log("Validated malformed metrics and rejected an invalid latency checksum.");
+
+const exportedErrors = JSON.parse(await readFile(join(dir, "error-history.json"), "utf8"));
+assert.deepEqual(exportedErrors, snapshot.errorHistory);
+const {readErrorHistory} = await import("./error-data.mjs");
+const errorResult = await readErrorHistory(snapshot.errorHistory, snapshot.heartbeat, snapshot.manifest, config.sites.map((s) => s.slug), publishedAt);
+assert.ok(["ready", "not-configured", "unavailable", "stale", "malformed", "invalid-config", "invalid-history", "out-of-order"].includes(errorResult.state));
+if (exportedErrors !== null) {
+  assert.ok(errorResult.history);
+  assert.equal(snapshot.heartbeat.errorHistorySha256, sha256(JSON.stringify(exportedErrors)));
+}
+console.log("Validated independently bounded optional error-history export.");

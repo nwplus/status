@@ -1,4 +1,4 @@
-import { cp, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, copyFile, mkdir, readFile, writeFile, stat } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
@@ -177,6 +177,24 @@ async function loadMonitoringManifest() {
 
 const publication = await loadMonitoringManifest();
 const monitoringManifest = publication.manifest;
+const errorRecord = JSON.parse(await readFile(join(root, "history/monitoring.json"), "utf8"));
+let errorHistory = null;
+if (typeof errorRecord.errorHistorySha256 === "string") {
+  monitoringManifest.errorHistorySha256 = errorRecord.errorHistorySha256;
+  try {
+    const {validErrorHistory, ERROR_MAX_BYTES} = await import("./error-history.mjs");
+    const errorPath = join(root, "history/error-history.json");
+    if ((await stat(errorPath)).size > ERROR_MAX_BYTES) throw new Error("Error history exceeds byte limit");
+    const raw = await readFile(errorPath, "utf8");
+    if (Buffer.byteLength(raw) <= ERROR_MAX_BYTES) {
+      const parsed = JSON.parse(raw);
+      if (validErrorHistory(parsed, Date.parse(publication.checkedAt), rootConfig.sites.map((s) => s.slug)) && parsed.checkedAt === publication.checkedAt && sha256Hex(JSON.stringify(parsed)) === errorRecord.errorHistorySha256) errorHistory = parsed;
+    }
+  } catch { /* Optional error data never prevents availability export. */ }
+}
+await copyFile(join(root, "scripts/error-history.mjs"), join(site, "src/utils/error-history.mjs"));
+await copyFile(join(root, "scripts/error-data.mjs"), join(site, "src/utils/error-data.mjs"));
+await copyFile(join(root, "scripts/site/ErrorHistory.svelte"), join(site, "src/components/ErrorHistory.svelte"));
 
 async function replaceOnce(path, before, after) {
   const target = join(site, path);
@@ -757,6 +775,8 @@ await writeFile(join(site, "src/components/Graph.svelte"), `<script>
 await replaceOnce("src/routes/history/[number].svelte", '  import Graph from "../../components/Graph.svelte";\n', '  import Graph from "../../components/Graph.svelte";\n  import AvailabilityHistory from "../../components/AvailabilityHistory.svelte";\n  let statsWindow = "Day";\n  let chartData = null;\n');
 await replaceOnce("src/routes/history/[number].svelte", "<Summary {slug} />\n", "<Summary {slug} bind:statsWindow bind:chartData />\n<AvailabilityHistory {slug} {statsWindow} {chartData} />\n");
 await replaceOnce("src/routes/history/[number].svelte", "<Graph {slug} />", "<Graph {slug} {statsWindow} {chartData} />");
+await replaceOnce("src/routes/history/[number].svelte", '  import Graph from "../../components/Graph.svelte";', '  import Graph from "../../components/Graph.svelte";\n  import ErrorHistory from "../../components/ErrorHistory.svelte";');
+await replaceOnce("src/routes/history/[number].svelte", "<Graph {slug} {statsWindow} {chartData} />", "<Graph {slug} {statsWindow} {chartData} />\n<ErrorHistory {slug} {chartData} />");
 // Background PNG generation is excluded; compact availability points are exported for the cards.
 const livePath = join(site, "src/components/LiveStatus.svelte");
 const liveSource = await readFile(livePath, "utf8");
@@ -845,6 +865,7 @@ await writeFile(join(site, "static/dated-availability.json"), JSON.stringify(dat
 
 // Ship one coherent publication so browsers never mix Pages and GitHub revisions.
 await writeFile(join(site, "static/status-snapshot.json"), JSON.stringify({
+  errorHistory,
   datedResponseTimes,
   datedAvailability,
   summaryText: publication.summaryText,
@@ -853,3 +874,5 @@ await writeFile(join(site, "static/status-snapshot.json"), JSON.stringify({
   availabilityHistoryText: JSON.stringify(availabilityHistory),
   responseHistoryText: JSON.stringify(responseHistory),
 }));
+
+await writeFile(join(site, "static/error-history.json"), JSON.stringify(errorHistory));

@@ -1,3 +1,5 @@
+import "./error-history.test.mjs";
+import "./error-data.test.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
