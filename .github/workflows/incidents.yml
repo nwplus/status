@@ -1,0 +1,51 @@
+name: Incident reconciliation
+on:
+  push:
+    branches: [main]
+    paths: ["history/**"]
+  schedule:
+    - cron: "3-58/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      initialize_state:
+        description: Initialize the durable state branch once, without creating issues
+        type: boolean
+        default: false
+concurrency:
+  group: status-incidents
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  reconcile:
+    if: vars.INCIDENT_AUTOMATION_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "24.18.0"
+      - name: Initialize state only when explicitly requested
+        if: inputs.initialize_state == true
+        run: node scripts/init-incident-state.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INCIDENT_AUTOMATION_ENABLED: ${{ vars.INCIDENT_AUTOMATION_ENABLED }}
+      - run: node scripts/run-incidents.mjs
+        if: inputs.initialize_state != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INCIDENT_AUTOMATION_ENABLED: ${{ vars.INCIDENT_AUTOMATION_ENABLED }}
+          INCIDENT_METRICS_ENABLED: ${{ vars.INCIDENT_METRICS_ENABLED }}
+          GRAFANA_REMOTE_WRITE_URL: ${{ vars.INCIDENT_GRAFANA_REMOTE_WRITE_URL }}
+          GRAFANA_REMOTE_WRITE_HOST: ${{ vars.INCIDENT_GRAFANA_REMOTE_WRITE_HOST }}
+          GRAFANA_METRICS_USER: ${{ vars.INCIDENT_GRAFANA_METRICS_USER }}
+          GRAFANA_METRICS_WRITE_TOKEN: ${{ secrets.INCIDENT_GRAFANA_METRICS_WRITE_TOKEN }}

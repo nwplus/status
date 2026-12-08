@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "enabled": false,
+  "serverSiteSlugs": [],
+  "thresholds": {
+    "sustainMs": 600000,
+    "maxGapMs": 450000,
+    "freshnessMs": 450000,
+    "minRequests": 20,
+    "errorRatio": 0.05,
+    "recoveryObservations": 2
+  },
+  "notifications": {
+    "enabled": false,
+    "owner": "grafana",
+    "probeDelivery": "existing-synthetic-rules",
+    "metric": "nwplus_status_server_incident_active"
+  }
+}

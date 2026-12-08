@@ -140,3 +140,18 @@ without navigation. At 1280 and 390 pixels, small chart text must reach 4.5:1 an
 informative series/markers 3:1 against their actual rendered surface. CSS opacity
 and filters are checked, rather than inferring readability from data-theme alone.
 See scripts/chart-contrast-browser.mjs, invoked by the existing browser suite.
+
+## Incident automation (disabled)
+
+The optional external reconciler can open public Investigating issues for sustained
+trusted probe failures and server-error spikes, then reconcile healthy recovery.
+Live issue/body/comment edits and resolved history poll GitHub without a reload;
+failed or rate-limited incident reads remain explicitly unavailable and do not
+replace independent availability data. Maintenance and existing compact date
+labels are preserved.
+
+No live side effect is enabled. [INCIDENTS.md](INCIDENTS.md) documents the proposed
+thresholds, durable intent/CAS handling, paused Grafana rule and metrics bridge,
+existing Slack ownership, tests and exact separate activation approvals. It adds
+no workload to the current Cloudflare publisher and does not certify Free CPU
+readiness, production error coverage or live Slack delivery.

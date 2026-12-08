@@ -16,7 +16,7 @@ const unreviewedRefs = [];
 const missingPermissions = [];
 const invalidPermissions = [];
 const manualOnlyWorkflows = new Set(["setup.yml", "update-template.yml", "updates.yml"]);
-const readOnlyWorkflows = new Set(["locked-site.yml"]);
+const readOnlyWorkflows = new Set(["locked-site.yml", "incidents.yml"]);
 const reviewedRefs = new Map([
   ["actions/checkout", "d23441a48e516b6c34aea4fa41551a30e30af803"],
   ["actions/create-github-app-token", "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"],
@@ -59,7 +59,7 @@ for (const file of files) {
   if (legacy.has(file) && workflow.jobs.release.if !== "${{ false }}") {
     invalidPermissions.push(`${file}: unsafe upstream job must remain disabled`);
   }
-  if (source.includes("secrets.")) invalidPermissions.push(`${file}: unexpected stored credential reference`);
+  if ((file === "incidents.yml" ? source.replace("secrets.INCIDENT_GRAFANA_METRICS_WRITE_TOKEN", "") : source).includes("secrets.")) invalidPermissions.push(`${file}: unexpected stored credential reference`);
   for (const [name, job] of Object.entries(workflow.jobs)) {
     const effective = job.permissions || workflow.permissions;
     if (!effective || typeof effective !== "object") invalidPermissions.push(`${file}/${name}: explicit permissions required`);
@@ -67,6 +67,11 @@ for (const file of files) {
       if (scope === "pages" && access === "write" && file === "locked-site.yml" && name === "deploy") continue;
       if (access === "write" && !["contents", "issues", "actions"].includes(scope)) invalidPermissions.push(`${file}/${name}: ${scope}:write`);
     }
+  }
+  if (file === "incidents.yml") {
+    if (workflow.permissions.contents !== "read" || workflow.jobs.reconcile.permissions.contents !== "write" || workflow.jobs.reconcile.permissions.issues !== "write") invalidPermissions.push("incidents.yml: scoped state/issue permissions required");
+    if (workflow.jobs.reconcile.if !== "vars.INCIDENT_AUTOMATION_ENABLED == 'true' && github.ref == 'refs/heads/main'") invalidPermissions.push("incidents.yml: explicit activation fence required");
+    if (workflow.concurrency.group !== "status-incidents" || workflow.concurrency["cancel-in-progress"] !== false) invalidPermissions.push("incidents.yml: serialized non-cancelling runs required");
   }
   if (file === "locked-site.yml") {
     if (!source.includes("history/**")) invalidPermissions.push("locked-site.yml must rebuild when history changes");

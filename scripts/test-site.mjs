@@ -157,9 +157,9 @@ try {
     } else if (rateLimited) {
       await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ message: "API rate limit exceeded" }) }); return;
     } else if (url.pathname.endsWith("/issues/1/comments")) {
-      body = [{ id: 123, body: hostileComment, created_at: "2026-12-01T00:00:00Z", user: { login: 'test-user', html_url: 'javascript:alert(1)' }, html_url: 'javascript:alert(1)' }];
+      body = [{ id: 123, body: hostileComment, created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", user: { login: 'test-user', html_url: 'javascript:alert(1)' }, html_url: 'javascript:alert(1)' }];
     } else if (url.pathname.endsWith("/issues/1")) {
-      body = { number: 1, title: "Test incident", state: "closed", body: "", created_at: "2026-12-01T00:00:00Z", closed_at: "2026-12-01T00:10:00Z" };
+      body = { number: 1, title: "Test incident", state: "closed", body: "", labels: [{name: "status"}], updated_at: "2026-12-01T00:10:00Z", created_at: "2026-12-01T00:00:00Z", closed_at: "2026-12-01T00:10:00Z" };
     }
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
   });
@@ -311,8 +311,11 @@ try {
   rateLimited = true;
   await page.evaluate(() => localStorage.clear());
   await page.goto(`${origin}${prefix}/`);
-  await page.getByRole("heading", { name: "Status temporarily unavailable" }).waitFor();
-  assert.equal(await page.locator("input").count(), 0);
+  await page.getByText("Incident updates unavailable.", {exact: false}).first().waitFor();
+  assert.equal(await page.locator("[data-incidents-state=unavailable]").count() > 0, true);
+  await page.getByText("Monitoring updates are delayed. Current availability is unknown; values below are last recorded.", {exact: true}).waitFor();
+  assert.equal(await page.locator(".live-status article.up").count(), 0);
+  assert.equal(await page.locator('input[type="password"], input[name="token"], input[name="personal-access-token"]').count(), 0);
   rateLimited = false;
   missingSummary = true;
   await page.evaluate(() => localStorage.clear());

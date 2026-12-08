@@ -38,13 +38,14 @@ jobs:
         working-directory: .build/status-page
         run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node scripts/check-workflows.mjs
-      - run: node --test scripts/monitor-data.test.mjs scripts/verify-cutover.test.mjs
+      - run: node --test scripts/*.test.mjs
       - name: Export official Upptime site
         working-directory: .build/status-page
         run: npm run export
       - run: node scripts/validate-export.mjs
       - name: Verify rendered page and failure states in Chrome
         run: node scripts/test-site.mjs
+      - run: node scripts/test-incidents.mjs
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: status-site
