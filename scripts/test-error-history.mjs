@@ -1,3 +1,4 @@
+import {installChartDrawAudit,readChartDrawAudit,assertChartDrawContrast,assertChartTooltipContrast} from "./chart-contrast-browser.mjs";
 import assert from "node:assert/strict";
 import {readFile, writeFile} from "node:fs/promises";
 import {createRequire} from "node:module";
@@ -64,7 +65,8 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
 const origin="http://127.0.0.1:"+server.address().port;
 const browser=await chromium.launch({headless:true,channel:"chrome"});
-const errors=[],report=[];
+const errors=[],report=[],contrastReport=[];
+const contrastRun=Date.now();
 try {
   for(const viewport of [{width:1280,height:1100},{width:390,height:844}]) {
     const context=await browser.newContext({serviceWorkers:"block",viewport,timezoneId:"Asia/Tokyo"});
@@ -77,6 +79,7 @@ try {
       if(u.href.startsWith(publicSite+"/")){const r=await fetch(origin+u.pathname);await route.fulfill({status:r.status,contentType:r.headers.get("content-type"),body:Buffer.from(await r.arrayBuffer())});return;}
       await route.abort();
     });
+    await installChartDrawAudit(context);
     const page=await context.newPage(); page.on("pageerror",e=>errors.push(e.message));
     await page.clock.install({time:new Date(initial)});
     now=initial;mode="ready";
@@ -100,8 +103,21 @@ try {
       await panel.locator(".sample-time").first().focus();assert.match(await page.evaluate(()=>document.activeElement.textContent),/2026-12-08.*PT/);await page.keyboard.press("Enter");assert.match(await panel.locator(".sample-detail").textContent(),/Server window starts.*last request.*Browser reporting interval starts/);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       await panel.locator("summary").click();
-      await panel.screenshot({path:".local-work/error-history/"+theme+"-"+viewport.width+".png"});
+      const draws=await assertChartDrawContrast(page,assert,theme);
+      contrastReport.push({width:viewport.width,theme,kind:"initial",draws});
+      contrastReport.push({width:viewport.width,theme,kind:"tooltip",draws:await assertChartTooltipContrast(page,assert,theme)});
+      await panel.screenshot({path:".local-work/error-history/contrast-"+contrastRun+"-"+theme+"-"+viewport.width+".png"});
       report.push({theme,width:viewport.width,mode:"ready",snapshots:7,canvases:2,gaps:1});
+    }
+    const beforeSwitch=await page.locator(".error-history").evaluate(node=>({start:node.dataset.windowStart,end:node.dataset.windowEnd,samples:node.dataset.errorSamples,gaps:node.dataset.errorGaps,browserGaps:node.dataset.browserGaps}));
+    const beforeUrl=page.url();
+    // Change theme on this already mounted detail page, without navigation/reload.
+    for(const appearance of ["light","dark"]) {
+      await page.getByRole("button",{name:"Dark theme"}).click();
+      contrastReport.push({width:viewport.width,theme:appearance,kind:"live-switch",draws:await assertChartDrawContrast(page,assert,appearance)});
+      contrastReport.push({width:viewport.width,theme:appearance,kind:"live-switch-tooltip",draws:await assertChartTooltipContrast(page,assert,appearance)});
+      assert.equal(page.url(),beforeUrl);
+      assert.deepEqual(await page.locator(".error-history").evaluate(node=>({start:node.dataset.windowStart,end:node.dataset.windowEnd,samples:node.dataset.errorSamples,gaps:node.dataset.errorGaps,browserGaps:node.dataset.browserGaps})),beforeSwitch);
     }
     for(mode of ["no-traffic","empty","restart","unavailable","not-configured","duplicate","future","malformed","missing","digest","browser-spike","browser-reset","target-transition","target-transition-empty"]) {
       await open();const panel=page.locator(".error-history");
@@ -150,6 +166,7 @@ try {
     await context.close();
   }
   assert.deepEqual(errors,[]);
+  await writeFile(".local-work/error-history/contrast-"+contrastRun+"-report.json",JSON.stringify({contrastRun,contrastReport},null,2));
   await writeFile(".local-work/error-history/browser-report.json",JSON.stringify({report,errors,polls},null,2));
   console.log("Error-history browser checks passed: desktop/mobile, both themes, ranges, exact keyboard timestamps, gaps/restart, no traffic, empty, unavailable, unconfigured, future/duplicate/malformed/missing/digest, browser-only spike, fresh/empty target transitions with theme/keyboard disclosure, live polling and staleness.");
 }finally{await browser.close();await new Promise(r=>server.close(r));}

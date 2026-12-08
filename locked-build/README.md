@@ -54,3 +54,11 @@ matches the exact lockfile and installs without dependency resolution.
 Local and CI builds use a disposable `.build/status-page` checkout. Configuration
 and public history are staged in `.build`, one directory above that checkout,
 as required by Upptime's preprocessing and static export scripts.
+
+The existing browser entry point also runs application-error chart contrast checks
+through scripts/chart-contrast-browser.mjs. These observe real Canvas2D text,
+series/marker strokes (including cached Path2D geometry) and hovered tooltip
+painting against computed light/dark surfaces, at desktop and phone widths and
+after a live theme switch. Text requires 4.5:1; informative series/markers 3:1.
+Grid lines may remain quiet. Reports and uniquely named screenshots are local
+.local-work/error-history/contrast-* artifacts, not published build contents.

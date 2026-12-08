@@ -124,3 +124,18 @@ set preserves history. Empty/unavailable new scopes resume automatically; an
 unreadable old scope remains untouched until verification succeeds. Older public
 snapshots remain in Git history. CONTRACT.md documents targetTransition and its
 prior-scope sample watermark. This does not change live target configuration.
+
+### Chart readability
+
+Application-error charts inherit the rendered page text color and use the existing
+contrast-safe red/amber availability roles plus neutral browser gray. Axis labels,
+legend text and opaque tooltips explicitly follow the current surface in both
+themes; quiet grid lines are separate from informative axis/series colors. No
+changes to ranges, data, typography, gaps or target/source-window semantics.
+
+The mounted browser regression measures actual Canvas2D draw styles, including
+Chart.js cached Path2D series paths, real hovered tooltips and live theme switches
+without navigation. At 1280 and 390 pixels, small chart text must reach 4.5:1 and
+informative series/markers 3:1 against their actual rendered surface. CSS opacity
+and filters are checked, rather than inferring readability from data-theme alone.
+See scripts/chart-contrast-browser.mjs, invoked by the existing browser suite.

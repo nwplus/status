@@ -8,11 +8,23 @@
   let period = "Day";
   let selected = null;
   let width = 800;
-  let colors = {error: "#c23651", throttle: "#9b7015", diagnostic: "#71717a", text: "#71717a"};
+  let panel;
+  let colors = {error: "#b4233e", throttle: "#8a5a00", diagnostic: "#71717a", text: "#002626", surface: "#ffffff", axis: "#71717a", grid: "rgba(0,38,38,0.12)"};
   onMount(() => {
     const update = () => {
-      const css = getComputedStyle(document.documentElement);
-      colors = {error: css.getPropertyValue("--graph-down-color").trim() || "#c23651", throttle: css.getPropertyValue("--graph-degraded-color").trim() || "#9b7015", diagnostic: css.getPropertyValue("--graph-unknown-color").trim() || "#71717a", text: css.getPropertyValue("--body-color").trim() || "#71717a"};
+      const css = getComputedStyle(panel);
+      const dark = document.documentElement.dataset.theme === "dark";
+      let surface = "#ffffff";
+      for (let node = panel; node; node = node.parentElement) {
+        const background = getComputedStyle(node).backgroundColor;
+        if (background !== "transparent" && background !== "rgba(0, 0, 0, 0)") { surface = background; break; }
+      }
+      // Inherit the rendered text, not the nonexistent --body-color variable.
+      // Availability-role hues provide readable red/amber on both page surfaces.
+      colors = {error: css.getPropertyValue("--availability-down-color").trim() || (dark ? "#ff5b74" : "#b4233e"),
+        throttle: css.getPropertyValue("--availability-degraded-color").trim() || (dark ? "#f7c948" : "#8a5a00"),
+        diagnostic: css.getPropertyValue("--graph-unknown-color").trim() || (dark ? "#a1a1aa" : "#71717a"),
+        text: css.color, surface, axis: "#71717a", grid: dark ? "rgba(245,245,245,0.14)" : "rgba(0,38,38,0.12)"};
     };
     update(); const observer = new MutationObserver(update);
     observer.observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme"]});
@@ -34,14 +46,16 @@
   const messages = {loading: "Loading application error history…", "not-configured": "Application error history is not configured.", unavailable: "The latest application snapshot is unavailable. Recorded history is retained.", stale: "Application snapshots are stale. These are the last recorded values, not current health.", malformed: "The latest application snapshot was rejected. Recorded history is retained.", "invalid-config": "Application error history is not configured correctly.", "invalid-history": "Application error history could not be verified.", "out-of-order": "The latest application snapshot arrived out of order and was not recorded."};
   const percent = (n, d) => d ? (n / d * 100).toFixed(2) + "%" : "No traffic";
   const options = (browser) => ({responsive: true, maintainAspectRatio: false,
-    scales: {x: {type: "linear", min: start, max: end || Date.now(), ticks: {maxTicksLimit: 5, color: colors.text, callback: (t) => compactTimestampLabel(t)}}, y: {min: 0, ...(browser ? {} : {max: 100}), ticks: {color: colors.text}}},
-    plugins: {legend: {labels: {color: colors.text}}, tooltip: {callbacks: {
+    scales: {x: {type: "linear", min: start, max: end || Date.now(), ticks: {maxTicksLimit: 5, color: colors.text, callback: (t) => compactTimestampLabel(t)}, grid: {color: colors.grid, borderColor: colors.axis, tickColor: colors.axis}},
+      y: {min: 0, ...(browser ? {} : {max: 100}), ticks: {color: colors.text}, grid: {color: colors.grid, borderColor: colors.axis, tickColor: colors.axis}}},
+    plugins: {legend: {labels: {color: colors.text}}, tooltip: {backgroundColor: colors.surface, titleColor: colors.text,
+      bodyColor: colors.text, footerColor: colors.text, borderColor: colors.axis, borderWidth: 1, callbacks: {
       title: (items) => items.length ? detailedTimestampLabel(items[0].parsed.x) : "",
       label: (ctx) => {const p=(browser ? browserPoints : points)[ctx.dataIndex]?.sample; return !p ? "No coverage" : browser ? p.reported.eventCount + " browser events (untrusted; interval starts " + detailedTimestampLabel(p.reported.startedAt) + "; up to 1 hour)" : ctx.dataset.label + ": " + Number(ctx.parsed.y).toFixed(2) + "% of " + p.server.requestCount + " requests (rolling 15 min)";}
     }}}});
-  const dataset = (label, field, color, rows = points) => ({label, data: rows.map((p) => ({x: p.x, y: p[field]})), borderColor: color, pointBackgroundColor: color, borderWidth: 1.5, pointRadius: 2, pointHoverRadius: 5, fill: false, tension: 0, spanGaps: false});
+  const dataset = (label, field, color, rows = points) => ({label, data: rows.map((p) => ({x: p.x, y: p[field]})), borderColor: color, backgroundColor: color, pointBackgroundColor: color, pointBorderColor: color, borderWidth: 1.5, pointRadius: 2, pointHoverRadius: 5, fill: false, tension: 0, spanGaps: false});
 </script>
-<section class="error-history" bind:clientWidth={width} data-error-state={state} data-time-zone={STATUS_TIME_ZONE} data-error-samples={samples.length} data-error-gaps={points.filter((p) => !p.sample).length} data-browser-gaps={browserPoints.filter((p) => !p.sample).length} data-window-start={new Date(start).toISOString()} data-window-end={new Date(end || Date.now()).toISOString()}>
+<section class="error-history" bind:this={panel} bind:clientWidth={width} data-error-state={state} data-time-zone={STATUS_TIME_ZONE} data-error-samples={samples.length} data-error-gaps={points.filter((p) => !p.sample).length} data-browser-gaps={browserPoints.filter((p) => !p.sample).length} data-window-start={new Date(start).toISOString()} data-window-end={new Date(end || Date.now()).toISOString()}>
   <header><h2>Application errors</h2><label>History period <select bind:value={period} aria-label="Error history period"><option value="Day">24 hours</option><option value="Week">7 days</option></select></label></header>
   <p class="definition">Server rates cover rolling 15-minute windows, not five-minute totals. Browser counts cover a resettable interval of up to one hour, not a rolling hour. They never determine service status.</p>
   {#if messages[state]}<p role="status" class="notice">{messages[state]}</p>{/if}
