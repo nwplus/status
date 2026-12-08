@@ -76,7 +76,7 @@ the external publisher is intended to publish a new snapshot every five minutes.
 an explicit selected-window time domain and leave unsampled gaps
 empty rather than implying historical checks. Axis labels use Today/Yesterday plus time,
 or a short date for older samples, in `America/Vancouver` regardless of the visitor’s timezone.
-Hover/focus details retain the full date and seconds. Latency colours use only exact timestamp
+Visible colour-history details, colour-bar hover labels and chart coverage labels also use the compact format. Accessible history labels and latency tooltips retain the full date and seconds. Latency colours use only exact timestamp
 matches to recorded availability; unmatched samples stay neutral. Graphs and card borders
 follow status in both themes, including when the theme changes on an open page.
 Detail charts retain all available recorded Git publications within the last 365 days, not just the recent 28 checks or 96 samples. The history starts when monitoring records began; selecting a year does not invent a year of measurements. Historical latency pairs each value with the same summary row’s oldest contributing probe timestamp. The page shows unknown availability after twenty

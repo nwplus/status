@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
@@ -423,8 +423,10 @@ try {
       const lastCheck = availability.locator(".availability-segment").last();
       assert.ok(parseFloat(await lastCheck.evaluate((element) => element.style.left)) > 70);
       await lastCheck.focus();
-      assert.match(await availability.locator(".check-detail").textContent(), /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} PT: up/);
-      assert.match(await graph.locator(".graph-coverage").textContent(), /selected window: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} PT/);
+      assert.match(await availability.locator(".check-detail").textContent(), /Today \d{2}:\d{2} PT: up/);
+      assert.match(await lastCheck.getAttribute("aria-label"), /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} PT: up/);
+      assert.match(await graph.locator(".graph-coverage").textContent(), /selected window: (?:Today|Yesterday|[A-Z][a-z]{2} \d{1,2}) \d{2}:\d{2} PT/);
+      assert.match(await graph.locator(".graph-coverage").getAttribute("title"), /Selected window: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} PT/);
     }
     const previousWindowEnd = Date.parse(await graph.getAttribute("data-window-end"));
     detailPublication = true;
@@ -490,6 +492,8 @@ try {
   const boundaryLabels = await page.locator(".availability-scale").first().locator("span").allTextContents();
   assert.deepEqual(boundaryLabels, ["Nov 30 17:30 PT", "Today 17:30 PT"]);
   assert.match(await page.locator(".history-coverage").first().textContent(), /Coverage: Yesterday 11:30 PT to Today 17:30 PT/);
+  assert.match(await page.locator(".availability-link .availability-segment").first().getAttribute("title"), /^Yesterday/);
+  assert.match(await page.locator(".availability-link").first().getAttribute("aria-label"), /2026-\d{2}-\d{2} \d{2}:\d{2}:\d{2} PT/);
   assert.doesNotMatch(boundaryLabels.join(" "), /UTC/);
 
   const context2 = await browser.newContext({ serviceWorkers: "block", timezoneId: "Asia/Tokyo" });
@@ -537,6 +541,34 @@ try {
       assert.deepEqual(await tab.locator(".availability-scale").first().locator("span").allTextContents(), expected);
     }
   }
+  fixtureNow = Date.parse("2026-12-08T00:30:00Z");
+  await page.clock.setFixedTime(new Date(fixtureNow));
+  await page.goto(`${origin}${prefix}/history/${config.sites[0].slug}`);
+  const colourHistory = page.locator(".uptime-history");
+  await colourHistory.locator(".availability-segment").first().waitFor();
+  await page.getByRole("combobox", {name: /^Statistics period/}).selectOption("Week");
+  await page.waitForFunction(() => document.querySelector(".uptime-history .check-detail")?.textContent.includes("Yesterday"));
+  const compactCoverage = await colourHistory.locator(".check-detail").textContent();
+  assert.match(compactCoverage, /Yesterday/);
+  assert.doesNotMatch(compactCoverage, /2026-\d{2}-\d{2}/);
+  const firstColourCheck = colourHistory.locator(".availability-segment").first();
+  assert.match(await firstColourCheck.getAttribute("aria-label"), /2026-\d{2}-\d{2} \d{2}:\d{2}:\d{2} PT/);
+  assert.match(await firstColourCheck.getAttribute("title"), /^Yesterday/);
+  await firstColourCheck.focus();
+  assert.match(await colourHistory.locator(".check-detail").textContent(), /^Yesterday/);
+  const compactGraphCoverage = page.locator(".graph-coverage").first();
+  assert.match(await compactGraphCoverage.textContent(), /Yesterday/);
+  assert.doesNotMatch(await compactGraphCoverage.textContent(), /2026-\d{2}-\d{2}/);
+  assert.match(await compactGraphCoverage.getAttribute("title"), /2026-\d{2}-\d{2}/);
+  await page.setViewportSize({width:390,height:844});
+  await page.waitForTimeout(300);
+  const mobileLabels = await page.locator(".uptime-history .check-detail, .graph-coverage").evaluateAll((labels) => labels.map((label) => ({width:label.clientWidth, scrollWidth:label.scrollWidth, right:label.getBoundingClientRect().right})));
+  assert.ok(mobileLabels.length >= 2);
+  assert.ok(mobileLabels.every((label) => label.scrollWidth <= label.width + 1 && label.right <= 391), JSON.stringify(mobileLabels));
+  await mkdir(resolve(".local-work/yesterday-labels"), {recursive:true});
+  await page.screenshot({path: resolve(".local-work/yesterday-labels/mobile.png"),fullPage:true});
+  await page.setViewportSize({width:1280,height:900});
+  await page.screenshot({path: resolve(".local-work/yesterday-labels/desktop.png"),fullPage:true});
   await context2.close();
   assert.deepEqual(errors, []);
   console.log("Browser checks passed: healthy/stale data, escaped incident comments, credential-free rate limits, desktop and mobile.");

@@ -270,16 +270,16 @@ await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<scrip
   let activeCheck = "";
   let siteName = slug;
 
-  function checkLabel(check, index) {
+  function checkLabel(check, index, exact = false) {
     const parsed = Date.parse(check.checkedAt || "");
     const checkedAt = Number.isFinite(parsed)
-      ? detailedTimestampLabel(parsed)
+      ? (exact ? detailedTimestampLabel(parsed) : compactTimestampLabel(parsed))
       : "check " + (index + 1);
     return checkedAt + ": " + check.status;
   }
 
   function historyLabel() {
-    return siteName + " uptime history, oldest to newest: " + checks.map(checkLabel).join(", ");
+    return siteName + " uptime history, oldest to newest: " + checks.map((check, index) => checkLabel(check, index, true)).join(", ");
   }
 
   $: siteName = config.sites.find((site) => site.slug === slug)?.name || slug;
@@ -332,7 +332,7 @@ await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<scrip
     <div class="availability-link" role="group" aria-label={historyLabel()}>
       <span class="availability-bar">
         {#each checks as check, index}
-          <button type="button" class={"availability-segment " + check.status} style={"left:" + Math.max(0.2, Math.min(99.8, (Date.parse(check.checkedAt) - windowStart) / (windowEnd - windowStart) * 100)) + "%"} title={checkLabel(check, index)} aria-label={checkLabel(check, index)} on:mouseenter={() => activeCheck = checkLabel(check, index)} on:focus={() => activeCheck = checkLabel(check, index)} on:click={() => activeCheck = checkLabel(check, index)}></button>
+          <button type="button" class={"availability-segment " + check.status} style={"left:" + Math.max(0.2, Math.min(99.8, (Date.parse(check.checkedAt) - windowStart) / (windowEnd - windowStart) * 100)) + "%"} title={checkLabel(check, index)} aria-label={checkLabel(check, index, true)} on:mouseenter={() => activeCheck = checkLabel(check, index)} on:focus={() => activeCheck = checkLabel(check, index)} on:click={() => activeCheck = checkLabel(check, index)}></button>
         {/each}
       </span>
       <span class="availability-scale" aria-hidden="true"><span>{compactTimestampLabel(windowStart)}</span><span>{compactTimestampLabel(windowEnd)}</span></span>
@@ -476,7 +476,7 @@ await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `     
           <a class="availability-link" data-time-zone={STATUS_TIME_ZONE} data-window-start={new Date(windowStart).toISOString()} data-window-end={new Date(windowEnd).toISOString()} href={\`\${config.path}/history/\${site.slug}\`} aria-label={availabilityLabel(site, visibleHistory[site.slug])}>
             <span class="availability-bar" aria-hidden="true">
               {#each visibleHistory[site.slug] as check}
-                <span class={\`availability-segment \${check.status}\`} style={"left:" + Math.max(0.2, Math.min(99.8, (Date.parse(check.checkedAt) - windowStart) / (windowEnd - windowStart) * 100)) + "%"} title={detailedTimestampLabel(check.checkedAt) + ": " + check.status}></span>
+                <span class={\`availability-segment \${check.status}\`} style={"left:" + Math.max(0.2, Math.min(99.8, (Date.parse(check.checkedAt) - windowStart) / (windowEnd - windowStart) * 100)) + "%"} title={compactTimestampLabel(check.checkedAt) + ": " + check.status}></span>
               {/each}
             </span>
             <span class="availability-scale" aria-hidden="true"><span>{compactTimestampLabel(windowStart)}</span><span>{compactTimestampLabel(windowEnd)}</span></span>
@@ -766,7 +766,7 @@ await writeFile(join(site, "src/components/Graph.svelte"), `<script>
 <section bind:clientWidth={width} data-time-zone={STATUS_TIME_ZONE} data-point-statuses={pointStatuses.join(",")} data-point-colors={pointColors.join(",")} data-window-start={new Date(bounds.min).toISOString()} data-window-end={new Date(bounds.max).toISOString()}>
   <h2>{config.i18n.statusRecentResponseTimes || "Recent response times"}</h2>
   {#if points.length}
-    <p class="graph-coverage">{points.length} recorded samples · selected window: {detailedTimestampLabel(bounds.min)} to {detailedTimestampLabel(bounds.max)} · coverage: {detailedTimestampLabel(points[0].checkedAt)} to {detailedTimestampLabel(points[points.length - 1].checkedAt)}</p>
+    <p class="graph-coverage" title={"Selected window: " + detailedTimestampLabel(bounds.min) + " to " + detailedTimestampLabel(bounds.max) + "; coverage: " + detailedTimestampLabel(points[0].checkedAt) + " to " + detailedTimestampLabel(points[points.length - 1].checkedAt)}>{points.length} recorded samples · selected window: {compactTimestampLabel(bounds.min)} to {compactTimestampLabel(bounds.max)} · coverage: {compactTimestampLabel(points[0].checkedAt)} to {compactTimestampLabel(points[points.length - 1].checkedAt)}</p>
     {#key chartKey}
       <Line {width} height={320} data={{labels: points.map((point) => compactTimestampLabel(point.checkedAt)), datasets: [{label: config.i18n.responseTimeMs, data: points.map((point) => ({x: Date.parse(point.checkedAt), y: point.ms})), borderColor: colors.unknown, pointBackgroundColor: pointColors, pointBorderColor: pointColors, fill: false, tension: 0, spanGaps: false, pointRadius: 3, pointHoverRadius: 5, segment: {borderColor: (context) => pointColors[context.p0DataIndex] || colors.unknown}}]}} options={{responsive: true, scales: {x: {type: "linear", min: bounds.min, max: bounds.max, ticks: {maxTicksLimit: 8, callback: (value) => compactTimestampLabel(value)}}}, plugins: {tooltip: {callbacks: {title: (items) => items.length ? detailedTimestampLabel(items[0].parsed.x) : "", label: (context) => "Response time: " + context.parsed.y + "ms · " + (pointStatuses[context.dataIndex] || "unknown")}}}}} />
     {/key}
