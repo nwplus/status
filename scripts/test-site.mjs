@@ -251,14 +251,16 @@ try {
     assert.equal((await stats.nth(1).textContent()).trim().replace(/\s+/g, ""), latency);
   }
   fresh = false;
-  await page.clock.fastForward(21 * 60_000);
   fixtureNow += 21 * 60_000;
+  await page.clock.setFixedTime(new Date(fixtureNow));
+  await page.clock.fastForward(60_001);
   await page.locator(".tag.unknown").waitFor();
   assert.equal(await page.locator(".tag.unknown").count(), 1);
   assert.equal(await page.locator(".uptime-history .availability-segment").count(), statusHistory[config.sites[0].slug].length);
   fresh = true;
   fixtureNow += 60_000;
-  await page.clock.fastForward(60_000);
+  await page.clock.setFixedTime(new Date(fixtureNow));
+  await page.clock.fastForward(60_001);
   await page.reload();
   await page.locator(".tag.up").waitFor();
   assert.equal(await page.locator(".tag.unknown").count(), 0);
@@ -275,7 +277,8 @@ try {
   assert.equal(await page.locator(".sparkline").count(), 0);
   historyFixture = "valid";
   fixtureNow += 60_000;
-  await page.clock.fastForward(60_000);
+  await page.clock.setFixedTime(new Date(fixtureNow));
+  await page.clock.fastForward(60_001);
   await page.getByText("Monitoring checks completed recently.").waitFor();
   await page.locator(".availability-bar").first().waitFor();
   for (const width of [1280, 390]) {
@@ -284,7 +287,9 @@ try {
     await page.screenshot({ path: `.build/status-${width}.png`, fullPage: true });
   }
   fresh = false;
-  await page.clock.fastForward(21 * 60_000);
+  fixtureNow += 21 * 60_000;
+  await page.clock.setFixedTime(new Date(fixtureNow));
+  await page.clock.fastForward(60_001);
   await page.getByText(/Monitoring updates are delayed/).waitFor();
   assert.equal(await page.locator(".live-status article.up").count(), 0);
   assert.deepEqual(await page.locator(".live-status .status-badge").allTextContents(), config.sites.map(() => "unknown"));
@@ -417,6 +422,9 @@ try {
   assert.doesNotMatch(boundaryLabels.join(" "), /UTC/);
 
   const context2 = await browser.newContext({ serviceWorkers: "block", timezoneId: "Asia/Tokyo" });
+  // Routes are context-local: this second clock must not call live GitHub during CI.
+  await context2.route("https://api.github.com/**", (route) => route.fulfill({json: []}));
+  await context2.route("https://raw.githubusercontent.com/**", (route) => route.abort());
   await context2.route(`${publicSite}/**`, async (route) => {
     const target = new URL(route.request().url());
     if (target.pathname.endsWith("/status-snapshot.json")) {
@@ -440,6 +448,7 @@ try {
     await route.fulfill({ status: response.status, contentType: response.headers.get("content-type"), body: Buffer.from(await response.arrayBuffer()) });
   });
   const page2 = await context2.newPage();
+  page2.on("pageerror", (error) => errors.push(error.message));
   await page2.clock.install({ time: new Date(fixtureNow) });
   await page2.goto(`${origin}${prefix}/`);
   await page2.getByText("Monitoring checks completed recently.").waitFor();
@@ -461,7 +470,12 @@ try {
   assert.deepEqual(errors, []);
   console.log("Browser checks passed: healthy/stale data, escaped incident comments, credential-free rate limits, desktop and mobile.");
 } catch (error) {
-  console.error(JSON.stringify({ errors, url: page?.url(), body: await page?.locator("body").innerText().catch(() => "") }));
+  const pages = await Promise.all(browser.contexts().flatMap((context) => context.pages()).map(async (tab) => ({
+    url: tab.url(),
+    now: await tab.evaluate(() => new Date(Date.now()).toISOString()).catch(() => null),
+    body: await tab.locator("body").innerText().then((text) => text.slice(0, 3500)).catch(() => ""),
+  })));
+  console.error(JSON.stringify({ errors, fixtureNow: new Date(fixtureNow).toISOString(), fresh, pages }));
   throw error;
 } finally {
   await browser.close();
