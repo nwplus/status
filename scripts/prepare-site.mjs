@@ -185,19 +185,17 @@ await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<scrip
   export let statsWindow = "Day";
   export let chartData = null;
   $: allChecks = chartData?.availability?.[slug] || [];
-  const withinPeriod = (rows, period) => {
-    const end = Date.now();
-    const cutoff = end - ({ Day: 1, Week: 7, Month: 30, Year: 365 }[period] || 1) * 86400000;
-    return rows.filter((row) => { const time = Date.parse(row.checkedAt); return time >= cutoff && time <= end; });
-  };
-
-  $: checks = withinPeriod(allChecks, statsWindow);
+  const timestampLabel = (time) => new Date(time).toISOString().slice(0, 19).replace("T", " ") + " UTC";
+  $: windowEnd = chartData && Date.now();
+  $: windowStart = windowEnd - ({ Day: 1, Week: 7, Month: 30, Year: 365 }[statsWindow] || 1) * 86400000;
+  $: checks = allChecks.filter((row) => Date.parse(row.checkedAt) >= windowStart && Date.parse(row.checkedAt) <= windowEnd);
+  let activeCheck = "";
   let siteName = slug;
 
   function checkLabel(check, index) {
     const parsed = Date.parse(check.checkedAt || "");
     const checkedAt = Number.isFinite(parsed)
-      ? new Date(parsed).toISOString().slice(0, 16).replace("T", " ") + " UTC"
+      ? new Date(parsed).toISOString().slice(0, 19).replace("T", " ") + " UTC"
       : "check " + (index + 1);
     return checkedAt + ": " + check.status;
   }
@@ -215,16 +213,23 @@ await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<scrip
     margin: 1rem 0 0.15rem;
   }
   .availability-bar {
-    display: flex;
-    gap: 2px;
-    height: 0.7rem;
+    display: block;
+    position: relative;
+    background: rgba(128,128,128,0.08);
+    height: 1.1rem;
     width: 100%;
   }
   .availability-segment {
     background: var(--availability-unknown-color);
     border-radius: 2px;
-    flex: 1 1 0;
-    min-width: 2px;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    transform: translateX(-50%);
+    border: 0;
+    padding: 0;
+    cursor: crosshair;
   }
   .availability-segment.up { background: var(--availability-up-color); }
   .availability-segment.down { background: var(--availability-down-color); }
@@ -240,19 +245,20 @@ await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<scrip
   }
 </style>
 
-<section class="uptime-history">
+<section class="uptime-history" data-window-start={new Date(windowStart).toISOString()} data-window-end={new Date(windowEnd).toISOString()}>
   {#if !chartData}
     <Loading />
   {:else if checks.length}
     <h2>Uptime history</h2>
-    <p>{checks.length} recorded checks in the selected period. Each segment is one check, not continuous uptime.</p>
-    <div class="availability-link" role="img" aria-label={historyLabel()}>
-      <span class="availability-bar" aria-hidden="true">
+    <p>{checks.length} recorded checks in the selected period. Each mark is one check; blank time has no recorded checks.</p>
+    <div class="availability-link" role="group" aria-label={historyLabel()}>
+      <span class="availability-bar">
         {#each checks as check, index}
-          <span class={"availability-segment " + check.status} title={checkLabel(check, index)}></span>
+          <button type="button" class={"availability-segment " + check.status} style={"left:" + Math.max(0.2, Math.min(99.8, (Date.parse(check.checkedAt) - windowStart) / (windowEnd - windowStart) * 100)) + "%"} title={checkLabel(check, index)} aria-label={checkLabel(check, index)} on:mouseenter={() => activeCheck = checkLabel(check, index)} on:focus={() => activeCheck = checkLabel(check, index)} on:click={() => activeCheck = checkLabel(check, index)}></button>
         {/each}
       </span>
-      <span class="availability-scale" aria-hidden="true"><span>{checkLabel(checks[0], 0).split(": ")[0]}</span><span>{checkLabel(checks[checks.length - 1], checks.length - 1).split(": ")[0]}</span></span>
+      <span class="availability-scale" aria-hidden="true"><span>{timestampLabel(windowStart)}</span><span>{timestampLabel(windowEnd)}</span></span>
+      <p class="check-detail">{activeCheck || ("Recorded coverage: " + checkLabel(checks[0], 0) + " to " + checkLabel(checks[checks.length - 1], checks.length - 1))}</p>
     </div>
   {:else}
     <p role="status">No timestamped availability checks in the selected period.</p>
@@ -360,7 +366,7 @@ await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
         sites = result.sites;
         monitorAvailable = result.available;
         monitorFresh = result.fresh;
-        availabilityHistory = result.chartData.availability;
+        availabilityHistory = Object.fromEntries(Object.entries(result.chartData.availability).map(([slug, checks]) => [slug, checks.slice(-28)]));
       } catch { monitorFresh = false; monitorAvailable = false; }
       loading = false;
       if (form) form.classList.remove("changed");
@@ -384,10 +390,10 @@ await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `     
           <a class="availability-link" href={\`\${config.path}/history/\${site.slug}\`} aria-label={availabilityLabel(site, availabilityHistory[site.slug])}>
             <span class="availability-bar" aria-hidden="true">
               {#each availabilityHistory[site.slug] as check}
-                <span class={\`availability-segment \${check.status}\`}></span>
+                <span class={\`availability-segment \${check.status}\`} title={new Date(check.checkedAt).toISOString() + ": " + check.status}></span>
               {/each}
             </span>
-            <span class="availability-scale" aria-hidden="true"><span>Older</span><span>Recent</span></span>
+            <span class="availability-scale" aria-hidden="true"><span>{new Date(availabilityHistory[site.slug][0].checkedAt).toISOString().slice(0, 19).replace("T", " ")} UTC</span><span>{new Date(availabilityHistory[site.slug][availabilityHistory[site.slug].length - 1].checkedAt).toISOString().slice(0, 19).replace("T", " ")} UTC</span></span>
           </a>
         {/if}
         <a class="history-link" href={\`\${config.path}/history/\${site.slug}\`}>
@@ -610,32 +616,40 @@ periodSummary = periodSummary.replace(/<dl\b[^>]*>/, (tag) => `<label>{config.i1
 if (!periodSummary.includes("Statistics period")) throw new Error("Missing detail statistics list");
 await writeFile(summaryPath, periodSummary);
 await writeFile(join(site, "src/components/Graph.svelte"), `<script>
-  import { onMount } from "svelte";
   import config from "../data/config.json";
   import Line from "svelte-chartjs/src/Line.svelte";
   export let slug;
   export let chartData = null;
   let width = 800;
   export let statsWindow = "Day";
-  const withinPeriod = (rows, period) => {
-    const end = Date.now();
-    const cutoff = end - ({ Day: 1, Week: 7, Month: 30, Year: 365 }[period] || 1) * 86400000;
-    return rows.filter((row) => { const time = Date.parse(row.checkedAt); return time >= cutoff && time <= end; });
+  const periodMilliseconds = { Day: 1, Week: 7, Month: 30, Year: 365 };
+  const periodBounds = (period, publication) => {
+    const max = Date.now();
+    return { min: max - (periodMilliseconds[period] || 1) * 86400000, max };
   };
-  $: points = withinPeriod(chartData?.latency?.[slug] || [], statsWindow);
-  const dateLabel = (point) => point.checkedAt.slice(0, 16).replace("T", " ");
+  const withinPeriod = (rows, bounds) => rows.filter((row) => {
+    const time = Date.parse(row.checkedAt);
+    return time >= bounds.min && time <= bounds.max;
+  });
+  const timestampLabel = (time) => new Date(time).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+  const dateLabel = (point) => timestampLabel(Date.parse(point.checkedAt));
+  $: bounds = periodBounds(statsWindow, chartData);
+  $: points = withinPeriod(chartData?.latency?.[slug] || [], bounds);
+  // Include the publication points and moving domain in the key so an open detail page
+  // replaces the Chart.js instance when the minute poll observes a new snapshot.
+  $: chartKey = slug + statsWindow + bounds.min + bounds.max + points.map((point) => point.checkedAt + ":" + point.ms).join("|");
 </script>
-<section bind:clientWidth={width}>
+<section bind:clientWidth={width} data-window-start={new Date(bounds.min).toISOString()} data-window-end={new Date(bounds.max).toISOString()}>
   <h2>{config.i18n.statusRecentResponseTimes || "Recent response times (UTC)"}</h2>
   {#if points.length}
-    <p>{points.length} recorded samples · oldest contributing probe time: {dateLabel(points[0])} to {dateLabel(points[points.length - 1])} UTC</p>
-    {#key slug + statsWindow}
-      <Line {width} height={320} data={{labels: points.map(dateLabel), datasets: [{label: config.i18n.responseTimeMs, data: points.map((point) => ({x: Date.parse(point.checkedAt), y: point.ms})), borderColor: config.graphBorderColor || "#1abc9c", backgroundColor: config.graphBackgroundColor || "#89e0cf", fill: false, tension: 0}]}} options={{responsive: true, scales: {x: {type: "linear", ticks: {maxTicksLimit: 4, callback: (value) => new Date(value).toISOString().slice(5, 16).replace("T", " ") + " UTC"}}}}} />
+    <p class="graph-coverage">{points.length} recorded samples · selected window: {timestampLabel(bounds.min)} to {timestampLabel(bounds.max)} · coverage: {dateLabel(points[0])} to {dateLabel(points[points.length - 1])}</p>
+    {#key chartKey}
+      <Line {width} height={320} data={{labels: points.map(dateLabel), datasets: [{label: config.i18n.responseTimeMs, data: points.map((point) => ({x: Date.parse(point.checkedAt), y: point.ms})), borderColor: config.graphBorderColor || "#1abc9c", backgroundColor: config.graphBackgroundColor || "#89e0cf", fill: false, tension: 0, spanGaps: false, pointRadius: 2, pointHoverRadius: 4}]}} options={{responsive: true, scales: {x: {type: "linear", min: bounds.min, max: bounds.max, ticks: {maxTicksLimit: 8, callback: (value) => timestampLabel(value)}}}}} />
     {/key}
   {:else if !chartData}
     <p>{config.i18n.statusResponseLoading || "Loading response times…"}</p>
   {:else}
-    <p>{(config.i18n.statusResponseEmpty || "No timestamped response measurements available.")}</p>
+    <p class="graph-coverage" data-window-start={new Date(bounds.min).toISOString()} data-window-end={new Date(bounds.max).toISOString()}>{(config.i18n.statusResponseEmpty || "No timestamped response measurements available.")} Selected window: {timestampLabel(bounds.min)} to {timestampLabel(bounds.max)}.</p>
   {/if}
 </section>
 `);
@@ -659,30 +673,64 @@ for (const file of ["package.json", "package-lock.json", ".npmrc"]) {
 }
 console.log(`Prepared official Upptime site ${siteCommit} with locked dependencies and comment escaping.`);
 
+const historyEnd = Date.parse(publication.checkedAt);
+const historyStart = historyEnd - 365 * 86400000;
+// Read exact recorded objects in one Git process, rather than spawning once per sample.
+function* recordedPublications(path) {
+  const revisions = execFileSync("git", ["log", "--since=" + new Date(historyStart).toISOString(), "--format=%H", "--", path], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }).trim().split(/\s+/).filter(Boolean);
+  // Release each bounded blob batch before reading the next, regardless of retention length.
+  for (let start = 0; start < revisions.length; start += 64) {
+    const specs = revisions.slice(start, start + 64).map((revision) => revision + ":" + path);
+    const objects = execFileSync("git", ["cat-file", "--batch"], { input: specs.join("\n") + "\n", maxBuffer: 8 * 1024 * 1024 });
+    let offset = 0;
+    for (const spec of specs) {
+      const end = objects.indexOf(10, offset);
+      const header = objects.subarray(offset, end).toString("utf8").split(" ");
+      const size = Number(header[2]);
+      if (end < offset || header[1] !== "blob" || !Number.isSafeInteger(size) || size < 0 || end + size + 1 >= objects.length) throw new Error("Missing recorded monitoring object: " + spec);
+      const record = JSON.parse(objects.subarray(end + 1, end + 1 + size).toString("utf8"));
+      offset = end + size + 2;
+      yield record;
+    }
+  }
+}
 const datedResponses = Object.fromEntries(orderedSites.map(({ slug }) => [slug, new Map()]));
-// Each summary row carries the publisher's observation time and latency together.
-const summaryRevisions = execFileSync("git", ["log", "-n", "96", "--format=%H", "--", "history/summary.json"], { encoding: "utf8" }).trim().split(/\s+/).filter(Boolean);
-for (const revision of summaryRevisions) {
-  const snapshot = JSON.parse(execFileSync("git", ["show", revision + ":history/summary.json"], { encoding: "utf8" }));
+const datedChecks = Object.fromEntries(orderedSites.map(({ slug }) => [slug, new Map()]));
+const inHistory = (time) => Number.isFinite(time) && time >= historyStart && time <= historyEnd;
+for (const snapshot of recordedPublications("history/summary.json")) {
+  if (!Array.isArray(snapshot)) continue;
   for (const row of snapshot) {
-    const seen = datedResponses[row.slug];
-    const time = Date.parse(row.lastUpdated);
-    if (!seen || !Number.isFinite(time) || !Number.isFinite(row.responseTime) || row.responseTime < 0 || seen.has(time)) continue;
+    const seen = datedResponses[row?.slug];
+    const configured = orderedSites.find(({slug}) => slug === row?.slug);
+    const time = Date.parse(row?.lastUpdated);
+    if (!seen || !configured || row.url !== configured.url || !inHistory(time) || !Number.isFinite(row.responseTime) || row.responseTime < 0 || seen.has(time)) continue;
     seen.set(time, { checkedAt: new Date(time).toISOString(), ms: row.responseTime });
   }
 }
-const datedResponseTimes = Object.fromEntries(
-  Object.entries(datedResponses).map(([slug, values]) => [slug, [...values.entries()].sort(([a], [b]) => a - b).map(([, point]) => point)]),
-);
-
+for (const record of recordedPublications("history/monitoring.json")) {
+  for (const {slug} of orderedSites) {
+    const rows = record?.availabilityHistory?.[slug];
+    if (!Array.isArray(rows)) continue;
+    for (const point of rows) {
+      const time = Date.parse(point?.checkedAt);
+      if (!inHistory(time) || !["up", "down", "degraded", "unknown"].includes(point?.status) || datedChecks[slug].has(time)) continue;
+      datedChecks[slug].set(time, {checkedAt: new Date(time).toISOString(), status: point.status});
+    }
+  }
+}
+const orderedPoints = (series) => Object.fromEntries(Object.entries(series).map(([slug, values]) => [slug, [...values.entries()].sort(([a], [b]) => a - b).map(([, point]) => point)]));
+const datedResponseTimes = orderedPoints(datedResponses);
+const datedAvailability = orderedPoints(datedChecks);
 await writeFile(join(site, "static/dated-response-times.json"), JSON.stringify(datedResponseTimes));
+await writeFile(join(site, "static/dated-availability.json"), JSON.stringify(datedAvailability));
 
 // Ship one coherent publication so browsers never mix Pages and GitHub revisions.
 await writeFile(join(site, "static/status-snapshot.json"), JSON.stringify({
   datedResponseTimes,
+  datedAvailability,
   summaryText: publication.summaryText,
   heartbeat: { ...monitoringManifest, checkedAt: publication.checkedAt, sites: publication.sites },
-  manifest: { ...monitoringManifest, datedResponseTimesSha256: sha256Hex(JSON.stringify(datedResponseTimes)) },
+  manifest: { ...monitoringManifest, datedResponseTimesSha256: sha256Hex(JSON.stringify(datedResponseTimes)), datedAvailabilitySha256: sha256Hex(JSON.stringify(datedAvailability)) },
   availabilityHistoryText: JSON.stringify(availabilityHistory),
   responseHistoryText: JSON.stringify(responseHistory),
 }));

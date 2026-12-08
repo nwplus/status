@@ -7,10 +7,12 @@ Public availability history for nwPlus services, powered by [Upptime](https://gi
 The locked site build and the two public monitors are active. Grafana handles
 the synthetic checks and private Slack alerts; this repository has no Slack
 credentials and must not send duplicate alerts. A Cloudflare Worker publisher
-is prepared to read Grafana's Prometheus samples and publish the existing
-Upptime history contract, but its scoped credentials and first live publication
-are still pending. Until that cutover is verified, treat the public freshness
-record as a last-known value and do not claim that scheduled monitoring is live.
+publishes Grafana's Prometheus samples using the existing Upptime history
+contract. Recurring `grafana-cloud-status-publisher/v1` publications were
+verified in public Git history and the served status snapshot on 2026-12-07 UTC.
+Current availability still requires the matching, validated publication to be
+less than twenty minutes old; a past successful publication is not proof that
+monitoring remains current.
 GitHub Pages is deployed and the DNS-only custom-domain record is published.
 The custom-domain binding was reset on 2026-12-03 UTC; the certificate is now
 approved through 2027-03-03, HTTPS enforcement is enabled, and HTTP redirects to
@@ -69,11 +71,12 @@ consistency before publishing a hash-bound freshness record. The record also
 hashes the exact response-time and availability JSON used by the locked Pages
 build; the build publishes those hashes in `monitoring.json`, and the page only
 marks data fresh when the static histories match the same Worker publication.
-The page refreshes every minute and shows unknown availability after twenty
-minutes without matching, validated data. Incident comments are
-escaped text. The public page never accepts GitHub credentials. Each live-status
-card shows a response-time sparkline and a compact availability history bar,
-both linked to its full history; the navigation toggle switches between light
+The home page and every open service-detail page poll the coherent status snapshot every minute;
+the external publisher is intended to publish a new snapshot every five minutes. Detail charts use
+an explicit selected-window time domain, show full UTC date/time labels, and leave unsampled gaps
+empty rather than implying historical checks. Detail charts retain all available recorded Git publications within the last 365 days, not just the recent 28 checks or 96 samples. The history starts when monitoring records began; selecting a year does not invent a year of measurements. Historical latency pairs each value with the same summary row’s oldest contributing probe timestamp. The page shows unknown availability after twenty
+minutes without matching, validated data. Incident comments are escaped text. The public page never
+accepts GitHub credentials. Each live-status card shows a status badge and compact availability history bar linked to its full history; the navigation toggle switches between light
 and black dark themes. The locked site build also runs when monitoring history
 changes, keeping both graphs current.
 

@@ -59,6 +59,7 @@ let rateLimited = false;
 let missingSummary = false;
 let useExportedSnapshot = false;
 let periodFixture = false;
+let detailPublication = false;
 const artifactLatency = JSON.parse(await readFile(join(dir, "dated-response-times.json"), "utf8"));
 let historyFixture = "valid";
 let commitsRequests = 0;
@@ -100,9 +101,11 @@ try {
         })),
       };
       const { checkedAt: _checkedAt, sites: _sites, ...manifest } = heartbeat;
-      const times = [400, 45, 12, 3, 0.25].map((days) => new Date(Date.parse(monitoringRecord.checkedAt) - days * 86400000).toISOString());
+      const periodDays = detailPublication ? [0.25, 0] : [400, 45, 12, 3, 0.25];
+      const periodBase = detailPublication ? fixtureNow : publishedAt;
+      const times = periodDays.map((days) => new Date(periodBase - days * 86400000).toISOString());
       const chartRows = (make) => Object.fromEntries(config.sites.map(({slug}) => [slug, times.map(make)]));
-      const datedResponseTimes = periodFixture ? chartRows((checkedAt) => ({checkedAt, ms: 125})) : artifactLatency;
+      const datedResponseTimes = periodFixture ? chartRows((checkedAt, index) => ({checkedAt, ms: 125 + (detailPublication ? index * 40 : 0)})) : artifactLatency;
       const availability = periodFixture ? chartRows((checkedAt) => ({checkedAt, status: "up"})) : statusHistory;
       const availabilityHistoryText = JSON.stringify(availability);
       heartbeat.availabilityHistorySha256 = manifest.availabilityHistorySha256 = createHash("sha256").update(availabilityHistoryText).digest("hex");
@@ -119,7 +122,7 @@ try {
     window.chartTickLabels = new Set();
     const draw = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function(text, ...args) {
-      if (/^\d{2}-\d{2} \d{2}:\d{2} UTC$/.test(text)) window.chartTickLabels.add(text);
+      if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/.test(text)) window.chartTickLabels.add(text);
       return draw.call(this, text, ...args);
     };
   });
@@ -289,17 +292,46 @@ try {
   assert.equal(await page.locator(".live-status article").count(), config.sites.length);
   assert.equal(await page.locator(".live-status article.unknown").count(), 0);
   useExportedSnapshot = false;
+  fresh = true;
+  fixtureNow = publishedAt;
   periodFixture = true;
   for (const {slug} of config.sites) {
+    fixtureNow = publishedAt;
+    await page.clock.setFixedTime(new Date(fixtureNow));
     await page.goto(`${origin}${prefix}/history/${slug}`);
-    for (const [window, count] of [["Day", 1], ["Week", 2], ["Month", 3], ["Year", 4], ["Day", 1]]) {
+    await page.evaluate(() => window.chartTickLabels.clear());
+    await page.waitForFunction(() => window.chartTickLabels.size >= 2);
+    const graph = page.locator("section").filter({ hasText: "Recent response times (UTC)" });
+    for (const [window, days, count] of [["Day", 1, 1], ["Week", 7, 2], ["Month", 30, 3], ["Year", 365, 4], ["Day", 1, 1]]) {
       await page.getByLabel("Statistics period").selectOption(window);
       await page.getByText(`${count} recorded checks in the selected period.`, {exact: false}).waitFor();
       await page.getByText(`${count} recorded samples ·`, {exact: false}).waitFor();
       assert.equal(await page.locator(".uptime-history .availability-segment").count(), count);
       assert.match(await page.locator(".uptime-history .availability-segment").first().getAttribute("title"), /UTC: up$/);
       assert.ok((await page.locator(".uptime-history .availability-scale span").allTextContents()).every((label) => label.endsWith(" UTC")));
+      const start = Date.parse(await graph.getAttribute("data-window-start"));
+      const end = Date.parse(await graph.getAttribute("data-window-end"));
+      assert.equal(end - start, days * 86400000);
+      const availability = page.locator(".uptime-history");
+      assert.equal(Date.parse(await availability.getAttribute("data-window-end")) - Date.parse(await availability.getAttribute("data-window-start")), days * 86400000);
+      const lastCheck = availability.locator(".availability-segment").last();
+      assert.ok(parseFloat(await lastCheck.evaluate((element) => element.style.left)) > 70);
+      await lastCheck.focus();
+      assert.match(await availability.locator(".check-detail").textContent(), /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC: up/);
+      assert.match(await graph.locator(".graph-coverage").textContent(), /selected window: \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
     }
+    const previousWindowEnd = Date.parse(await graph.getAttribute("data-window-end"));
+    detailPublication = true;
+    fixtureNow += 60_000;
+    await page.clock.setFixedTime(new Date(fixtureNow));
+    await page.clock.fastForward(60_001);
+    await page.getByText("2 recorded checks in the selected period.", {exact: false}).waitFor();
+    await page.getByText("2 recorded samples ·", {exact: false}).waitFor();
+    assert.equal(await page.locator(".uptime-history .availability-segment").count(), 2);
+    assert.ok(Date.parse(await graph.getAttribute("data-window-end")) > previousWindowEnd);
+    assert.ok(Date.parse(await graph.getAttribute("data-window-end")) >= fixtureNow);
+    assert.match(await graph.locator(".graph-coverage").textContent(), /coverage: .*UTC to .*UTC/);
+    detailPublication = false;
   }
   assert.deepEqual(errors, []);
   console.log("Browser checks passed: healthy/stale data, escaped incident comments, credential-free rate limits, desktop and mobile.");

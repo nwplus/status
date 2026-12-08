@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -70,7 +71,57 @@ assert.deepEqual(snapshot.datedResponseTimes, JSON.parse(await readFile(join(dir
 assert.equal(snapshot.manifest.datedResponseTimesSha256, sha256(JSON.stringify(snapshot.datedResponseTimes)));
 assert.equal(JSON.stringify(snapshot.datedResponseTimes), await readFile(join(dir, "dated-response-times.json"), "utf8"));
 assert.deepEqual(snapshot.heartbeat, { ...exportedManifest, checkedAt: heartbeat.checkedAt, sites: heartbeat.sites });
-assert.deepEqual(snapshot.manifest, { ...exportedManifest, datedResponseTimesSha256: sha256(JSON.stringify(snapshot.datedResponseTimes)) });
+assert.deepEqual(snapshot.manifest, { ...exportedManifest, datedResponseTimesSha256: sha256(JSON.stringify(snapshot.datedResponseTimes)), datedAvailabilitySha256: sha256(JSON.stringify(snapshot.datedAvailability)) });
+assert.equal(JSON.stringify(snapshot.datedAvailability), await readFile(join(dir, "dated-availability.json"), "utf8"));
+assert.equal(snapshot.manifest.datedAvailabilitySha256, sha256(JSON.stringify(snapshot.datedAvailability)));
+// Real publication history, not only fabricated browser fixtures, must survive the export.
+const summaryRevisions = execFileSync("git", ["log", "--since=" + new Date(Date.parse(heartbeat.checkedAt) - 365 * 86400000).toISOString(), "--format=%H", "--", "history/summary.json"], {encoding: "utf8", maxBuffer: 16 * 1024 * 1024}).trim().split(/\s+/).filter(Boolean);
+function* sourceRecords(path, revisions) {
+  for (let start = 0; start < revisions.length; start += 64) {
+    const specs = revisions.slice(start, start + 64).map((revision) => revision + ":" + path);
+    const buffer = execFileSync("git", ["cat-file", "--batch"], {input: specs.join("\n") + "\n", maxBuffer: 8 * 1024 * 1024});
+    let offset = 0;
+    for (const spec of specs) {
+      const end = buffer.indexOf(10, offset);
+      const header = buffer.subarray(offset, end).toString("utf8").split(" ");
+      assert.equal(header[1], "blob", spec);
+      const length = Number(header[2]);
+      assert.ok(Number.isSafeInteger(length) && length >= 0 && end + length + 1 < buffer.length);
+      yield JSON.parse(buffer.subarray(end + 1, end + length + 1).toString("utf8"));
+      offset = end + length + 2;
+    }
+  }
+}
+const expectedLatency = new Map(config.sites.map(({slug}) => [slug, new Map()]));
+const expectedChecks = new Map(config.sites.map(({slug}) => [slug, new Map()]));
+const historyEnd = Date.parse(heartbeat.checkedAt);
+const eligible = (time) => Number.isFinite(time) && time <= historyEnd && time >= historyEnd - 365 * 86400000;
+for (const rows of sourceRecords("history/summary.json", summaryRevisions)) {
+  if (!Array.isArray(rows)) continue;
+  for (const row of rows) {
+    const site = config.sites.find(({slug}) => slug === row?.slug);
+    const time = Date.parse(row?.lastUpdated);
+    if (site && row.url === site.url && eligible(time) && Number.isFinite(row.responseTime) && row.responseTime >= 0 && !expectedLatency.get(site.slug).has(time)) expectedLatency.get(site.slug).set(time, row.responseTime);
+  }
+}
+const monitorRevisions = execFileSync("git", ["log", "--since=" + new Date(historyEnd - 365 * 86400000).toISOString(), "--format=%H", "--", "history/monitoring.json"], {encoding: "utf8", maxBuffer: 16 * 1024 * 1024}).trim().split(/\s+/).filter(Boolean);
+for (const record of sourceRecords("history/monitoring.json", monitorRevisions)) {
+  for (const {slug} of config.sites) {
+    const points = record?.availabilityHistory?.[slug];
+    if (!Array.isArray(points)) continue;
+    for (const point of points) {
+      const time = Date.parse(point?.checkedAt);
+      if (eligible(time) && ["up", "down", "degraded", "unknown"].includes(point?.status) && !expectedChecks.get(slug).has(time)) expectedChecks.get(slug).set(time, point.status);
+    }
+  }
+}
+for (const {slug} of config.sites) {
+  const actualLatency = snapshot.datedResponseTimes[slug].map((point) => [Date.parse(point.checkedAt), point.ms]);
+  const actualChecks = snapshot.datedAvailability[slug].map((point) => [Date.parse(point.checkedAt), point.status]);
+  assert.deepEqual(actualLatency, [...expectedLatency.get(slug)].sort(([a], [b]) => a - b), "Latency history differs from recorded publications: " + slug);
+  assert.deepEqual(actualChecks, [...expectedChecks.get(slug)].sort(([a], [b]) => a - b), "Availability history differs from recorded publications: " + slug);
+}
+console.log("Validated complete available history within the 365-day export window.");
 const { isSummaryFresh, loadStatus } = await import("./monitor-data.mjs");
 const publishedAt = Date.parse(heartbeat.checkedAt);
 assert.ok(await isSummaryFresh(config, snapshot.summaryText, snapshot.heartbeat, snapshot, publishedAt));
@@ -95,6 +146,9 @@ try {
   assert.equal(first.timeWeek, null);
   assert.deepEqual(result.chartData.latency[rows[0].slug], []);
   assert.ok(result.chartData.availability[rows[0].slug].length > 0);
+  changed.manifest.datedAvailabilitySha256 = "0".repeat(64);
+  const invalidAvailability = await loadStatus(config);
+  assert.deepEqual(invalidAvailability.chartData.availability[rows[0].slug], []);
 } finally {
   globalThis.fetch = originalFetch;
 }

@@ -111,7 +111,7 @@ export async function loadStatus(config) {
   try {
     const response = await fetch(`${publicSiteBase(config)}/status-snapshot.json`, { cache: "no-store" });
     if (!response.ok) throw new Error("Status snapshot unavailable");
-    const { summaryText, heartbeat, manifest, availabilityHistoryText, responseHistoryText, datedResponseTimes } = await response.json();
+    const { summaryText, heartbeat, manifest, availabilityHistoryText, responseHistoryText, datedResponseTimes, datedAvailability } = await response.json();
     const parsed = JSON.parse(summaryText);
     if (!Array.isArray(parsed)) throw new Error("Invalid status summary");
     const checkedAt = Date.parse(heartbeat?.checkedAt);
@@ -131,8 +131,11 @@ export async function loadStatus(config) {
     const points = (rows, valid) => Array.isArray(rows) ? rows.filter((point) => Number.isFinite(Date.parse(point?.checkedAt)) && valid(point)) : [];
     const verifiedLatency = validHash(manifest.datedResponseTimesSha256) && datedResponseTimes &&
       await sha256Hex(JSON.stringify(datedResponseTimes)) === manifest.datedResponseTimesSha256 ? datedResponseTimes : null;
+    const verifiedAvailability = manifest.datedAvailabilitySha256 === undefined ? availability :
+      validHash(manifest.datedAvailabilitySha256) && datedAvailability &&
+      await sha256Hex(JSON.stringify(datedAvailability)) === manifest.datedAvailabilitySha256 ? datedAvailability : null;
     chartData = {
-      availability: Object.fromEntries(config.sites.map(({slug}) => [slug, points(availability?.[slug], (p) => ["up", "down", "degraded", "unknown"].includes(p.status))])),
+      availability: Object.fromEntries(config.sites.map(({slug}) => [slug, points(verifiedAvailability?.[slug], (p) => ["up", "down", "degraded", "unknown"].includes(p.status))])),
       latency: Object.fromEntries(config.sites.map(({slug}) => [slug, points(verifiedLatency?.[slug], (p) => Number.isFinite(p.ms) && p.ms >= 0)])),
     };
     fresh = await isSummaryFresh(config, summaryText, heartbeat, { manifest, availabilityHistoryText, responseHistoryText });
