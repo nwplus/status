@@ -49,3 +49,15 @@ test("coherent snapshot byte cap rejects oversized network input before decoding
     const result=await loadStatus(config);assert.equal(result.available,false);assert.equal(result.errors.state,"unavailable");
   }finally{globalThis.fetch=original;}
 });
+
+test("an unavailable collection retains verified prior history without asserting it is current",async()=>{
+  const {h,heartbeat,manifest}=fixture();
+  const newer={...heartbeat,checkedAt:new Date(now+300000).toISOString(),errorHistoryCollectionState:"unavailable"};
+  const artifacts={...manifest,errorHistoryCollectionState:"unavailable"};
+  const result=await readErrorHistory(h,newer,artifacts,["hacker-portal"],now+300000);
+  assert.equal(result.state,"unavailable");assert.deepEqual(result.history,h);assert.equal(result.history.checkedAt,raw.checkedAt);
+  assert.equal((await readErrorHistory(h,{...newer,errorHistoryCollectionState:"written"},{...artifacts,errorHistoryCollectionState:"written"},["hacker-portal"],now+300000)).state,"invalid-history");
+  assert.equal((await readErrorHistory(h,newer,manifest,["hacker-portal"],now+300000)).state,"invalid-history");
+  assert.equal((await readErrorHistory(h,newer,{...artifacts,errorHistorySha256:"0".repeat(64)},["hacker-portal"],now+300000)).state,"invalid-history");
+  assert.equal((await readErrorHistory(null,{checkedAt:newer.checkedAt,errorHistoryCollectionState:"unavailable"},{errorHistoryCollectionState:"unavailable"},["hacker-portal"],now+300000)).state,"unavailable");
+});

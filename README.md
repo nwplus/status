@@ -91,8 +91,8 @@ Template provenance: `upptime/upptime@c1e8c45b3559ad332a16ecf1789e67bd811e9d3e` 
 
 Implemented locally, not published or activated. The detail page adds an
 independently configured read-only 24h/7d history: server 5xx rate and request
-volume, separate 429 throttles, and a distinct untrusted browser count chart.
-Rolling-window definitions, actual coverage, warm-up/restart, stale values,
+volume, separate 429 throttles, and a distinct untrusted browser reporting-interval count chart.
+Server rolling-window and browser resettable-interval definitions, actual coverage, warm-up/restart, stale values,
 no traffic and unknown gaps remain explicit. Exact source clocks are accessible
 by keyboard. Optional-data failure never changes independently valid availability.
 
@@ -110,3 +110,10 @@ Independent full-access pixel review and separate publication approval are pendi
 ## Organization setup
 
 See [TRANSFER.md](TRANSFER.md) for organization access and activation tasks. The initial personal bootstrap was copied into the club's new repository; no GitHub ownership transfer is required.
+
+History collection failure preserves the prior blob and its digest, with explicit
+unavailable collection state; it is not corruption or fresh collection. The next
+successful read verifies and resumes it. Browser counts cover an interval of up
+to one hour anchored by reported.startedAt, not a rolling hour. Resets may remove
+recent events, break only the browser line, and are disclosed in keyboard details.
+No API behavior, rate limit or live configuration changed.

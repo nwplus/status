@@ -27,15 +27,20 @@ function snapshot() {
     errorHistory=null;
     for(const [i,offset] of [2400000,2100000,1800000,900000,600000,300000,0].entries()) {
       const p=projectErrorSample(raw), t=now-offset;
-      p.checkedAt=iso(t); p.window.startedAt=iso(t-900000); p.server.lastObservedAt=iso(t); p.reported.startedAt=iso(t-3600000); p.reported.lastReceivedAt=iso(t);
+      p.checkedAt=iso(t); p.window.startedAt=iso(t-900000); p.server.lastObservedAt=iso(t); p.reported.startedAt=iso(now-3000000); p.reported.lastReceivedAt=iso(t);
       p.server.error5xxCount=i===3?30:0; p.server.client4xxCount=15; p.server.throttle429Count=i===3?10:0; p.reported.eventCount=2;
       if(mode==="browser-spike") {p.reported.eventCount=15000;p.reported.batchCount=300;}
       if(mode==="no-traffic") Object.assign(p.server,{requestCount:0,error5xxCount:0,throttle429Count:0,client4xxCount:0,lastObservedAt:null});
+      if(mode==="browser-reset" && offset===0) {p.reported.startedAt=iso(t);p.reported.eventCount=0;p.reported.batchCount=0;p.reported.bytes=0;p.reported.lastReceivedAt=null;}
       if(mode==="restart" && offset===0) {p.window.startedAt=iso(t-1000);p.window.complete=false;}
       errorHistory=buildErrorHistory(errorHistory,p,t,["hacker-portal"]);
     }
   }
-  if(mode==="unavailable") errorHistory.state="unavailable";
+  if(mode==="unavailable") {
+    errorHistory.samples=errorHistory.samples.slice(0,-1);
+    errorHistory.checkedAt=errorHistory.samples.at(-1).checkedAt;
+    heartbeat.errorHistoryCollectionState=manifest.errorHistoryCollectionState="unavailable";
+  }
   if(mode==="duplicate") errorHistory.samples.push(errorHistory.samples.at(-1));
   if(mode==="future") errorHistory.samples.at(-1).checkedAt=iso(now+1);
   if(mode==="malformed") errorHistory.samples.at(-1).server.requestCount=-1;
@@ -71,7 +76,7 @@ try {
     const page=await context.newPage(); page.on("pageerror",e=>errors.push(e.message));
     await page.clock.install({time:new Date(initial)});
     now=initial;mode="ready";
-    const open=async()=>{await page.goto(origin+prefix+"/history/hacker-portal");await page.locator('[data-error-state="'+(["duplicate","future","malformed","missing","digest"].includes(mode)?"invalid-history":mode==='browser-spike'||mode==='no-traffic'||mode==='restart'||mode==='empty'?"ready":mode)+'"]').waitFor();};
+    const open=async()=>{await page.goto(origin+prefix+"/history/hacker-portal");await page.locator('[data-error-state="'+(["duplicate","future","malformed","missing","digest"].includes(mode)?"invalid-history":mode==='browser-spike'||mode==='browser-reset'||mode==='no-traffic'||mode==='restart'||mode==='empty'?"ready":mode)+'"]').waitFor();};
     mode="loading";
     await page.goto(origin+prefix+"/history/hacker-portal");
     await page.locator('[data-error-state="loading"]').waitFor();
@@ -82,25 +87,36 @@ try {
       mode="ready";await open();
       if(theme==="dark") await page.getByRole("button",{name:"Dark theme"}).click();
       const panel=page.locator(".error-history"); await panel.scrollIntoViewIfNeeded();
-      assert.equal(await panel.getAttribute("data-error-samples"),"7");assert.equal(await panel.getAttribute("data-error-gaps"),"1");
+      assert.equal(await panel.getAttribute("data-error-samples"),"7");assert.equal(await panel.getAttribute("data-error-gaps"),"1");assert.equal(await panel.getAttribute("data-browser-gaps"),"1");
       assert.equal(await panel.locator("canvas").count(),2);
       await panel.getByLabel("Error history period").selectOption("Week");
       assert.equal(Date.parse(await panel.getAttribute("data-window-end"))-Date.parse(await panel.getAttribute("data-window-start")),7*86400000);
       await panel.getByLabel("Error history period").selectOption("Day");
       await panel.locator("summary").focus();await page.keyboard.press("Enter");
-      await panel.locator(".sample-time").first().focus();assert.match(await page.evaluate(()=>document.activeElement.textContent),/2026-12-08.*PT/);await page.keyboard.press("Enter");assert.match(await panel.locator(".sample-detail").textContent(),/Server window starts.*last request.*Browser window starts/);
+      await panel.locator(".sample-time").first().focus();assert.match(await page.evaluate(()=>document.activeElement.textContent),/2026-12-08.*PT/);await page.keyboard.press("Enter");assert.match(await panel.locator(".sample-detail").textContent(),/Server window starts.*last request.*Browser reporting interval starts/);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       await panel.locator("summary").click();
       await panel.screenshot({path:".local-work/error-history/"+theme+"-"+viewport.width+".png"});
       report.push({theme,width:viewport.width,mode:"ready",snapshots:7,canvases:2,gaps:1});
     }
-    for(mode of ["no-traffic","empty","restart","unavailable","not-configured","duplicate","future","malformed","missing","digest","browser-spike"]) {
+    for(mode of ["no-traffic","empty","restart","unavailable","not-configured","duplicate","future","malformed","missing","digest","browser-spike","browser-reset"]) {
       await open();const panel=page.locator(".error-history");
       if(mode==="no-traffic") assert.match(await panel.textContent(),/No traffic/);
       if(mode==="empty") assert.match(await panel.textContent(),/Coverage is unknown/);
       if(mode==="restart") {assert.match(await panel.textContent(),/warming up after start or restart/);assert.equal(await panel.getAttribute("data-error-gaps"),"2");}
       if(["duplicate","future","malformed","missing","digest"].includes(mode)) assert.equal(await panel.locator("canvas").count(),0);
       if(mode==="browser-spike") assert.match(await panel.textContent(),/15000 events/);
+      if(mode==="browser-reset") {
+        assert.equal(await panel.getAttribute("data-error-gaps"),"1");
+        assert.equal(await panel.getAttribute("data-browser-gaps"),"2");
+        assert.match(await panel.textContent(),/resettable interval of up to one hour/);
+        await panel.locator("summary").click();
+        await panel.locator(".sample-time").first().focus();await page.keyboard.press("Enter");
+        assert.match(await panel.locator(".sample-detail").textContent(),/Browser counters reset since the previous recorded snapshot; this is not evidence of recovery/);
+        assert.match(await panel.locator("tbody tr").first().textContent(),/Interval reset/);
+      }
+      if(mode==="restart") assert.equal(await panel.getAttribute("data-browser-gaps"),"1");
+      if(mode==="unavailable") {assert.equal(await panel.getAttribute("data-error-samples"),"6");assert.match(await panel.textContent(),/latest application snapshot is unavailable/);}
       assert.equal(await page.locator(".tag.up").count(),1,"optional history must not change probe status: "+mode);
       report.push({width:viewport.width,mode});
     }

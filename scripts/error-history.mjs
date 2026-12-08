@@ -17,7 +17,7 @@ export function validErrorSample(p, end) {
   const received = r.lastReceivedAt === null ? null : errorTime(r.lastReceivedAt);
   return Number.isFinite(t) && t <= end && t >= end - ERROR_RETENTION_MS &&
     Number.isFinite(start) && start <= t && start >= t - 900000 &&
-    p.window.complete === (t - start === 900000) && Number.isFinite(rStart) && rStart <= t && rStart >= t - 3600000 &&
+    p.window.complete === (t - start === 900000) && Number.isFinite(rStart) && rStart <= t && rStart > t - 3600000 &&
     [s.requestCount, s.error5xxCount, s.throttle429Count, s.client4xxCount, r.eventCount, r.batchCount, r.bytes].every(count) &&
     s.error5xxCount + s.client4xxCount <= s.requestCount && s.throttle429Count <= s.client4xxCount &&
     (observed === null ? s.requestCount === 0 : Number.isFinite(observed) && observed <= t && (s.requestCount === 0 || observed >= start)) &&
@@ -70,12 +70,13 @@ export function buildErrorHistory(previous, sample, now, siteSlugs, state = "rea
   record.samples = record.samples.slice(drop);
   return record;
 }
-export function errorSeries(samples, min, max) {
+export function errorSeries(samples, min, max, kind = "server") {
   const rows = [];
   let last = null;
   for (const p of samples.filter((p) => errorTime(p.checkedAt) >= min && errorTime(p.checkedAt) <= max)) {
     const x = errorTime(p.checkedAt);
-    if (last && (x - errorTime(last.checkedAt) > ERROR_GAP_MS || errorTime(p.window.startedAt) > errorTime(last.checkedAt))) rows.push({x: x - 1, y: null, throttle: null, browser: null});
+    const reset = last && (kind === "browser" ? p.reported.startedAt !== last.reported.startedAt : errorTime(p.window.startedAt) > errorTime(last.checkedAt));
+    if (last && (x - errorTime(last.checkedAt) > ERROR_GAP_MS || reset)) rows.push({x: x - 1, y: null, throttle: null, browser: null});
     rows.push({x, y: p.server.requestCount ? p.server.error5xxCount / p.server.requestCount * 100 : null,
       throttle: p.server.requestCount ? p.server.throttle429Count / p.server.requestCount * 100 : null,
       browser: p.reported.eventCount, sample: p});

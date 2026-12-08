@@ -32,13 +32,13 @@ test("seven-day, sample and UTF8 byte caps bound retention without fabricated ba
   for(let i=2015;i>=0;i--) {
     const p=structuredClone(sample); const t=now-i*300000;
     p.checkedAt=new Date(t).toISOString(); p.window.startedAt=new Date(t-900000).toISOString(); p.server.lastObservedAt=p.checkedAt;
-    p.reported.startedAt=new Date(t-3600000).toISOString(); p.reported.lastReceivedAt=p.checkedAt; rows.push(p);
+    p.reported.startedAt=new Date(t-1800000).toISOString(); p.reported.lastReceivedAt=p.checkedAt; rows.push(p);
   }
   const oversized={...history(),samples:rows};
   // Build a valid capped prior without asking the validator to accept oversized input.
   const h=history(); h.samples=rows.slice(-1000); assert.ok(validErrorHistory(h,now));
   const next=structuredClone(sample); next.checkedAt=new Date(now+300000).toISOString(); next.window.startedAt=new Date(now-600000).toISOString();
-  next.reported.startedAt=new Date(now-3300000).toISOString();
+  next.reported.startedAt=new Date(now-1500000).toISOString();
   const retained=buildErrorHistory(h,next,now+300000,["hacker-portal"]);
   assert.ok(Buffer.byteLength(JSON.stringify(retained))<=ERROR_MAX_BYTES); assert.ok(retained.samples.length<=2016);
   assert.equal(retained.samples.at(-1).checkedAt,next.checkedAt);
@@ -54,13 +54,24 @@ test("no traffic is not a zero rate; gaps and restarts break lines; browser is s
 
 test("byte-pressure trims only oldest samples and preserves temporal endpoints",()=>{
   const source=history(); source.samples=[];
-  for(let i=2015;i>=0;i--){const p=structuredClone(sample),t=now-i*300000;p.checkedAt=new Date(t).toISOString();p.window.startedAt=new Date(t-900000).toISOString();p.server.lastObservedAt=p.checkedAt;p.reported.startedAt=new Date(t-3600000).toISOString();p.reported.lastReceivedAt=p.checkedAt;source.samples.push(p);}
+  for(let i=2015;i>=0;i--){const p=structuredClone(sample),t=now-i*300000;p.checkedAt=new Date(t).toISOString();p.window.startedAt=new Date(t-900000).toISOString();p.server.lastObservedAt=p.checkedAt;p.reported.startedAt=new Date(t-1800000).toISOString();p.reported.lastReceivedAt=p.checkedAt;source.samples.push(p);}
   while(Buffer.byteLength(JSON.stringify(source))>ERROR_MAX_BYTES) source.samples.shift();
   assert.ok(validErrorHistory(source,now));
-  const next=structuredClone(sample),t=now+300000;next.checkedAt=new Date(t).toISOString();next.window.startedAt=new Date(t-900000).toISOString();next.server.lastObservedAt=next.checkedAt;next.reported.startedAt=new Date(t-3600000).toISOString();next.reported.lastReceivedAt=next.checkedAt;
+  const next=structuredClone(sample),t=now+300000;next.checkedAt=new Date(t).toISOString();next.window.startedAt=new Date(t-900000).toISOString();next.server.lastObservedAt=next.checkedAt;next.reported.startedAt=new Date(t-1800000).toISOString();next.reported.lastReceivedAt=next.checkedAt;
   const output=buildErrorHistory(source,next,t,["hacker-portal"]);
   assert.ok(validErrorHistory(output,t));assert.equal(output.samples.at(-1).checkedAt,next.checkedAt);assert.equal(output.samples.length,source.samples.length);assert.equal(output.samples[0].checkedAt,source.samples[1].checkedAt);
   const envelope=JSON.stringify({type:"file",encoding:"base64",size:Buffer.byteLength(JSON.stringify(output)),content:Buffer.from(JSON.stringify(output)).toString("base64").replace(/.{60}/g,"$&\n")});
   assert.ok(Buffer.byteLength(envelope)<1000000);
   console.log(JSON.stringify({samples:output.samples.length,blobBytes:Buffer.byteLength(JSON.stringify(output)),contentsBytes:Buffer.byteLength(envelope),hours:(Date.parse(output.samples.at(-1).checkedAt)-Date.parse(output.samples[0].checkedAt))/3600000}));
+});
+
+test("browser interval resets break browser series without breaking the rolling server series",()=>{
+  const p=structuredClone(sample), t=now+300000;p.checkedAt=new Date(t).toISOString();p.window.startedAt=new Date(t-900000).toISOString();p.server.lastObservedAt=p.checkedAt;
+  p.reported.startedAt=p.checkedAt;p.reported.eventCount=0;p.reported.batchCount=0;p.reported.bytes=0;p.reported.lastReceivedAt=null;
+  assert.equal(errorSeries([sample,p],now-1,t).length,2);
+  assert.equal(errorSeries([sample,p],now-1,t,"browser").length,3);
+  p.reported.startedAt=sample.reported.startedAt;
+  p.window.startedAt=new Date(t-1000).toISOString();p.window.complete=false;
+  assert.equal(errorSeries([sample,p],now-1,t).length,3);
+  assert.equal(errorSeries([sample,p],now-1,t,"browser").length,2);
 });

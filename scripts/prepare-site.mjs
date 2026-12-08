@@ -178,17 +178,22 @@ async function loadMonitoringManifest() {
 const publication = await loadMonitoringManifest();
 const monitoringManifest = publication.manifest;
 const errorRecord = JSON.parse(await readFile(join(root, "history/monitoring.json"), "utf8"));
+for (const key of ["errorHistorySha256", "errorHistoryCollectionState"]) {
+  if (Object.hasOwn(errorRecord, key)) monitoringManifest[key] = errorRecord[key];
+}
 let errorHistory = null;
 if (typeof errorRecord.errorHistorySha256 === "string") {
-  monitoringManifest.errorHistorySha256 = errorRecord.errorHistorySha256;
   try {
-    const {validErrorHistory, ERROR_MAX_BYTES} = await import("./error-history.mjs");
+    const {ERROR_MAX_BYTES} = await import("./error-history.mjs");
+    const {readErrorHistory} = await import("./error-data.mjs");
     const errorPath = join(root, "history/error-history.json");
     if ((await stat(errorPath)).size > ERROR_MAX_BYTES) throw new Error("Error history exceeds byte limit");
     const raw = await readFile(errorPath, "utf8");
     if (Buffer.byteLength(raw) <= ERROR_MAX_BYTES) {
-      const parsed = JSON.parse(raw);
-      if (validErrorHistory(parsed, Date.parse(publication.checkedAt), rootConfig.sites.map((s) => s.slug)) && parsed.checkedAt === publication.checkedAt && sha256Hex(JSON.stringify(parsed)) === errorRecord.errorHistorySha256) errorHistory = parsed;
+      const checkedAt = publication.checkedAt;
+      const result = await readErrorHistory(JSON.parse(raw), {...monitoringManifest, checkedAt}, monitoringManifest,
+        rootConfig.sites.map((s) => s.slug), Date.parse(checkedAt));
+      errorHistory = result.history;
     }
   } catch { /* Optional error data never prevents availability export. */ }
 }

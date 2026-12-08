@@ -38,6 +38,7 @@ if (trustedPublisher && monitoringRecord.publisherVersion === 1 && Number.isInte
     responseHistorySha256: monitoringRecord.responseHistorySha256,
     availabilityHistorySha256: monitoringRecord.availabilityHistorySha256,
     ...(monitoringRecord.errorHistorySha256 === undefined ? {} : {errorHistorySha256: monitoringRecord.errorHistorySha256}),
+    ...(monitoringRecord.errorHistoryCollectionState === undefined ? {} : {errorHistoryCollectionState: monitoringRecord.errorHistoryCollectionState}),
   });
 } else {
   assert.deepEqual(exportedManifest, {});

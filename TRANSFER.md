@@ -31,3 +31,10 @@ credentials, cadence, impact settings and deployment are unchanged. Independent
 review of both repositories and supported full-access pixel review are pending;
 publication/configuration requires separate approval. See CONTRACT.md. This
 follow-up makes no claim about Worker CPU headroom or account quota capacity.
+
+History collection failure preserves the prior blob and its digest, with explicit
+unavailable collection state; it is not corruption or fresh collection. The next
+successful read verifies and resumes it. Browser counts cover an interval of up
+to one hour anchored by reported.startedAt, not a rolling hour. Resets may remove
+recent events, break only the browser line, and are disclosed in keyboard details.
+No API behavior, rate limit or live configuration changed.
