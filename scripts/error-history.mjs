@@ -7,6 +7,16 @@ const count = (n) => Number.isSafeInteger(n) && n >= 0 && n <= 1e12;
 const exact = (o, keys) => o && typeof o === "object" && !Array.isArray(o) && Object.keys(o).sort().join() === keys.split(" ").sort().join();
 export const errorTime = (s) => typeof s === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(s) && Number.isFinite(Date.parse(s)) && new Date(s).toISOString() === s ? Date.parse(s) : NaN;
 const bytes = (v) => new TextEncoder().encode(JSON.stringify(v)).length;
+const targetKey = (slugs) => [...slugs].sort().join(",");
+function validTargetTransition(change, history) {
+  return exact(change, "checkedAt previousSiteSlugs previousSampleCheckedAt") &&
+    Number.isFinite(errorTime(change.checkedAt)) && errorTime(change.checkedAt) <= errorTime(history.checkedAt) &&
+    history.siteSlugs.length > 0 && Array.isArray(change.previousSiteSlugs) && change.previousSiteSlugs.length > 0 && change.previousSiteSlugs.length <= 16 &&
+    new Set(change.previousSiteSlugs).size === change.previousSiteSlugs.length &&
+    change.previousSiteSlugs.every((s) => typeof s === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s)) &&
+    targetKey(change.previousSiteSlugs) !== targetKey(history.siteSlugs) &&
+    (change.previousSampleCheckedAt === null || (Number.isFinite(errorTime(change.previousSampleCheckedAt)) && errorTime(change.previousSampleCheckedAt) <= errorTime(change.checkedAt)));
+}
 export function validErrorSample(p, end) {
   if (!exact(p, "checkedAt window server reported") || !exact(p.window, "startedAt complete") ||
       !exact(p.server, "requestCount error5xxCount throttle429Count client4xxCount lastObservedAt") ||
@@ -31,35 +41,46 @@ export function projectErrorSample(payload) {
     reported: {eventCount: r.eventCount, batchCount: r.batchCount, bytes: r.bytes, startedAt: new Date(r.window.startedAt).toISOString(), lastReceivedAt: r.lastReceivedAt === null ? null : new Date(r.lastReceivedAt).toISOString()}};
 }
 export function validErrorHistory(h, end = Date.now(), slugs = null) {
-  if (!exact(h, "schemaVersion checkedAt retentionSeconds maxSamples maxBytes pollSeconds siteSlugs state samples") ||
+  const hasTransition = !!h && Object.hasOwn(h, "targetTransition");
+  if (!exact(h, "schemaVersion checkedAt retentionSeconds maxSamples maxBytes pollSeconds siteSlugs state samples" + (hasTransition ? " targetTransition" : "")) ||
       h.schemaVersion !== 1 || !Number.isFinite(errorTime(h.checkedAt)) || errorTime(h.checkedAt) > end ||
       h.retentionSeconds !== ERROR_RETENTION_MS / 1000 || h.maxSamples !== ERROR_MAX_SAMPLES || h.maxBytes !== ERROR_MAX_BYTES ||
       h.pollSeconds !== 300 || !states.has(h.state) || !Array.isArray(h.siteSlugs) || h.siteSlugs.length > 16 ||
       new Set(h.siteSlugs).size !== h.siteSlugs.length || h.siteSlugs.some((s) => typeof s !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s)) ||
       (slugs && h.siteSlugs.some((s) => !slugs.includes(s))) || !Array.isArray(h.samples) || h.samples.length > ERROR_MAX_SAMPLES || bytes(h) > ERROR_MAX_BYTES) return false;
-  let prior = -Infinity;
+  if (hasTransition && !validTargetTransition(h.targetTransition, h)) return false;
+  let prior = hasTransition && h.targetTransition.previousSampleCheckedAt !== null ? errorTime(h.targetTransition.previousSampleCheckedAt) : -Infinity;
   return h.samples.every((p) => {
     const t = errorTime(p?.checkedAt);
-    const ok = validErrorSample(p, errorTime(h.checkedAt)) && t > prior;
+    const ok = validErrorSample(p, errorTime(h.checkedAt)) && t > prior && (!hasTransition || t >= errorTime(h.targetTransition.checkedAt));
     prior = t; return ok;
   });
 }
-export function buildErrorHistory(previous, sample, now, siteSlugs, state = "ready") {
+export function buildErrorHistory(previous, sample, now, siteSlugs, state = "ready", scopeObservedAt = now) {
   const record = {schemaVersion: 1, checkedAt: new Date(now).toISOString(), retentionSeconds: ERROR_RETENTION_MS / 1000,
-    maxSamples: ERROR_MAX_SAMPLES, maxBytes: ERROR_MAX_BYTES, pollSeconds: 300, siteSlugs, state, samples: []};
+    maxSamples: ERROR_MAX_SAMPLES, maxBytes: ERROR_MAX_BYTES, pollSeconds: 300, siteSlugs: [...siteSlugs].sort(), state, samples: []};
   if (!siteSlugs.length) { record.state = state === "invalid-config" ? state : "not-configured"; return record; }
   if (previous) {
-    if (!validErrorHistory(previous, now) || JSON.stringify(previous.siteSlugs) !== JSON.stringify(siteSlugs)) {
+    if (!validErrorHistory(previous, now)) {
       record.state = "invalid-history"; return record;
     }
-    record.samples = previous.samples.filter((p) => errorTime(p.checkedAt) >= now - ERROR_RETENTION_MS);
+    if (targetKey(previous.siteSlugs) !== targetKey(siteSlugs)) {
+      // A verified binding change starts a new scope, never relabels old samples.
+      record.targetTransition = {checkedAt: new Date(scopeObservedAt).toISOString(), previousSiteSlugs: [...previous.siteSlugs].sort(),
+        previousSampleCheckedAt: previous.samples.at(-1)?.checkedAt ?? previous.targetTransition?.previousSampleCheckedAt ?? null};
+    } else {
+      record.samples = previous.samples.filter((p) => errorTime(p.checkedAt) >= now - ERROR_RETENTION_MS);
+      if (previous.targetTransition) record.targetTransition = structuredClone(previous.targetTransition);
+    }
   }
   if (sample) {
     if (!validErrorSample(sample, now) || now - errorTime(sample.checkedAt) > 1200000) record.state = "malformed";
     else {
       const last = record.samples.at(-1);
-      if (!last || errorTime(sample.checkedAt) > errorTime(last.checkedAt)) record.samples.push(structuredClone(sample));
-      else if (sample.checkedAt !== last.checkedAt || JSON.stringify(sample) !== JSON.stringify(last)) record.state = "out-of-order";
+      const watermark = last?.checkedAt ?? record.targetTransition?.previousSampleCheckedAt;
+      const inScope = !record.targetTransition || errorTime(sample.checkedAt) >= errorTime(record.targetTransition.checkedAt);
+      if (inScope && (!watermark || errorTime(sample.checkedAt) > errorTime(watermark))) record.samples.push(structuredClone(sample));
+      else if (!last || sample.checkedAt !== last.checkedAt || JSON.stringify(sample) !== JSON.stringify(last)) record.state = "out-of-order";
     }
   }
   record.samples = record.samples.slice(-ERROR_MAX_SAMPLES);

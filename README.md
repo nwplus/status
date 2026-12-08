@@ -117,3 +117,10 @@ successful read verifies and resumes it. Browser counts cover an interval of up
 to one hour anchored by reported.startedAt, not a rolling hour. Resets may remove
 recent events, break only the browser line, and are disclosed in keyboard details.
 No API behavior, rate limit or live configuration changed.
+
+A valid display-target set change creates a visibly marked fresh timeline after
+verifying the old blob/digest, never relabelling old samples. Reordering the same
+set preserves history. Empty/unavailable new scopes resume automatically; an
+unreadable old scope remains untouched until verification succeeds. Older public
+snapshots remain in Git history. CONTRACT.md documents targetTransition and its
+prior-scope sample watermark. This does not change live target configuration.

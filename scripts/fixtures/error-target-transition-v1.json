@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-12-08T15:00:00.000Z",
+  "retentionSeconds": 604800,
+  "maxSamples": 2016,
+  "maxBytes": 716800,
+  "pollSeconds": 300,
+  "siteSlugs": [
+    "hacker-portal"
+  ],
+  "state": "ready",
+  "samples": [
+    {
+      "checkedAt": "2026-12-08T15:00:00.000Z",
+      "window": {
+        "startedAt": "2026-12-08T14:45:00.000Z",
+        "complete": true
+      },
+      "server": {
+        "requestCount": 100,
+        "error5xxCount": 5,
+        "throttle429Count": 10,
+        "client4xxCount": 15,
+        "lastObservedAt": "2026-12-08T15:00:00.000Z"
+      },
+      "reported": {
+        "eventCount": 2,
+        "batchCount": 1,
+        "bytes": 120,
+        "lastReceivedAt": "2026-12-08T15:00:00.000Z",
+        "startedAt": "2026-12-08T14:30:00.000Z"
+      }
+    }
+  ],
+  "targetTransition": {
+    "checkedAt": "2026-12-08T15:00:00.000Z",
+    "previousSiteSlugs": [
+      "hackathon-website"
+    ],
+    "previousSampleCheckedAt": "2026-12-08T14:55:00.000Z"
+  }
+}

@@ -18,6 +18,45 @@ bootstrap. An unreadable, skipped, timed-out or transport-failed read is NOT
 corruption: the publisher omits this blob from its tree update, preserving the
 exact prior bytes and trusted prior digest for the next successful cycle.
 
+A valid, nonempty display-target set change (add, remove or replace) is an
+explicit scope transition, not invalid configuration. Only after reading and
+verifying the prior blob/digest does the publisher start a fresh target-scoped
+timeline. It does not copy any previous samples, including samples for members
+that remain in the set. Target lists are compared as unordered sets and newly
+written lists are sorted; ordering alone never restarts a timeline.
+
+A transitioned history adds the optional, digest-covered `targetTransition`:
+`{checkedAt, previousSiteSlugs, previousSampleCheckedAt}`. The first timestamp is
+when the new configured set was observed, before its API read in the publication
+that verifies the transition; the previous
+nonempty target list is sorted. The final nullable timestamp is the most recent
+sample known from a prior scope, carried through multiple empty transitions.
+New samples must have their original API checkedAt at or after the new scope
+boundary AND strictly after that watermark; a cached snapshot before either
+boundary cannot acquire new target labels. Original source clocks
+are not rewritten to the publication timestamp. The boundary persists unchanged
+on subsequent publications until another genuine set change, even if the oldest
+active samples later age out. Unknown fields, future boundaries, identical prior
+and current sets, samples before the scope boundary, or samples at/before the
+prior-scope watermark are invalid.
+The common fixture is `fixtures/error-target-transition-v1.json` in both sources.
+
+If the source is temporarily unavailable but prior history is verified, the new
+scope may be explicitly empty/unavailable with its boundary retained. Later
+successful publications append actual new samples without manual reset. If the
+prior history cannot be read, its blob/digest is preserved with unavailable
+collection and the transition waits for a successful verified read. A missing or
+empty target list disables display instead of creating an empty-set transition.
+Unknown/duplicate/over-limit targets remain invalid configuration and preserve
+prior data. No transition changes availability or enables status impact.
+
+The UI exposes the scope change and its precise time, previous/current targets,
+and an explicit no-backfill/no-reassignment notice, including an empty new scope.
+A new active scope replaces the old active file only after verification; older
+public snapshots remain in Git commit history/caches. This is not seamless new-
+target history or an erasure mechanism. All time/count/byte caps still apply to
+the complete current-scope record including its bounded transition descriptor.
+
 Each sample contains only `checkedAt`, `window: {startedAt, complete}`,
 `server: {requestCount, error5xxCount, throttle429Count, client4xxCount,
 lastObservedAt}`, and `reported: {eventCount, batchCount, bytes, startedAt,

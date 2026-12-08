@@ -75,3 +75,28 @@ test("browser interval resets break browser series without breaking the rolling 
   assert.equal(errorSeries([sample,p],now-1,t).length,3);
   assert.equal(errorSeries([sample,p],now-1,t,"browser").length,2);
 });
+
+test("verified target changes start an explicit fresh scope; reorder is not a change",()=>{
+  const t=now+300000,p=structuredClone(sample);p.checkedAt=new Date(t).toISOString();p.window.startedAt=new Date(t-900000).toISOString();p.server.lastObservedAt=p.checkedAt;p.reported.startedAt=new Date(t-1800000).toISOString();
+  const h=buildErrorHistory(history(),p,t,["hackathon-website"]);
+  assert.equal(h.samples.length,1);assert.equal(h.samples[0].checkedAt,p.checkedAt);assert.deepEqual(h.targetTransition.previousSiteSlugs,["hacker-portal"]);
+  assert.equal(h.targetTransition.previousSampleCheckedAt,sample.checkedAt);assert.ok(validErrorHistory(h,t));
+  const empty=buildErrorHistory(history(),null,t,["hackathon-website"],"unavailable");
+  const cached=buildErrorHistory(empty,sample,t+300000,["hackathon-website"]);
+  assert.equal(cached.samples.length,0);assert.equal(cached.state,"out-of-order");assert.deepEqual(cached.targetTransition,empty.targetTransition);
+  const two={...history(),siteSlugs:["hacker-portal","hackathon-website"]};
+  const same=buildErrorHistory(two,p,t,["hackathon-website","hacker-portal"]);assert.equal(same.samples.length,2);assert.equal(same.targetTransition,undefined);
+});
+test("common transition fixture and adversarial boundaries validate consistently",()=>{
+  const h=JSON.parse(readFileSync(new URL("./fixtures/error-target-transition-v1.json",import.meta.url)));
+  assert.ok(validErrorHistory(h,now));
+  for(const mutate of [x=>x.targetTransition.private="secret",x=>x.targetTransition.checkedAt="2099-01-01T00:00:00.000Z",x=>x.targetTransition.previousSiteSlugs=[...x.siteSlugs],x=>x.targetTransition.previousSiteSlugs=["bad/slug"],x=>x.targetTransition.previousSampleCheckedAt=x.samples[0].checkedAt]) {
+    const bad=structuredClone(h);mutate(bad);assert.equal(validErrorHistory(bad,now),false);
+  }
+});
+
+test("a newly read cached source sample before the scope boundary is not backfilled",()=>{
+  const t=now+300000, cached=structuredClone(sample);cached.checkedAt=new Date(now+60000).toISOString();cached.window.startedAt=new Date(now-840000).toISOString();
+  const h=buildErrorHistory(history(),cached,t,["hackathon-website"],"ready",t);
+  assert.equal(h.samples.length,0);assert.equal(h.state,"out-of-order");assert.equal(h.targetTransition.checkedAt,new Date(t).toISOString());assert.ok(validErrorHistory(h,t));
+});

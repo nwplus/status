@@ -23,7 +23,7 @@ function snapshot() {
   const heartbeat={publisher:"grafana-cloud-status-publisher/v1",publisherVersion:1,publisherWindowKey:Math.floor(now/300000),checkedAt:iso(now),summarySha256:hash(summaryText),availabilityHistorySha256:hash(availabilityHistoryText),responseHistorySha256:hash(responseHistoryText),sites:config.sites.map((s)=>({...s,...config.monitoring.sites.find((x)=>x.slug===s.slug),status:"up",checkedAt:iso(now)}))};
   const {checkedAt,sites,...manifest}=heartbeat;
   let errorHistory=buildErrorHistory(null,null,now,["hacker-portal"]);
-  if(mode!=="empty") {
+  if(!["empty","target-transition-empty"].includes(mode)) {
     errorHistory=null;
     for(const [i,offset] of [2400000,2100000,1800000,900000,600000,300000,0].entries()) {
       const p=projectErrorSample(raw), t=now-offset;
@@ -35,6 +35,10 @@ function snapshot() {
       if(mode==="restart" && offset===0) {p.window.startedAt=iso(t-1000);p.window.complete=false;}
       errorHistory=buildErrorHistory(errorHistory,p,t,["hacker-portal"]);
     }
+  }
+  if(mode.startsWith("target-transition")) {
+    errorHistory.targetTransition={checkedAt:iso(mode==="target-transition-empty"?now:now-2400000),previousSiteSlugs:["hackathon-website"],previousSampleCheckedAt:iso(now-2700000)};
+    if(mode==="target-transition-empty") errorHistory.state="unavailable";
   }
   if(mode==="unavailable") {
     errorHistory.samples=errorHistory.samples.slice(0,-1);
@@ -76,7 +80,7 @@ try {
     const page=await context.newPage(); page.on("pageerror",e=>errors.push(e.message));
     await page.clock.install({time:new Date(initial)});
     now=initial;mode="ready";
-    const open=async()=>{await page.goto(origin+prefix+"/history/hacker-portal");await page.locator('[data-error-state="'+(["duplicate","future","malformed","missing","digest"].includes(mode)?"invalid-history":mode==='browser-spike'||mode==='browser-reset'||mode==='no-traffic'||mode==='restart'||mode==='empty'?"ready":mode)+'"]').waitFor();};
+    const open=async()=>{await page.goto(origin+prefix+"/history/hacker-portal");await page.locator('[data-error-state="'+(["duplicate","future","malformed","missing","digest"].includes(mode)?"invalid-history":mode==="target-transition-empty"?"unavailable":mode==="target-transition"?"ready":mode==='browser-spike'||mode==='browser-reset'||mode==='no-traffic'||mode==='restart'||mode==='empty'?"ready":mode)+'"]').waitFor();};
     mode="loading";
     await page.goto(origin+prefix+"/history/hacker-portal");
     await page.locator('[data-error-state="loading"]').waitFor();
@@ -99,7 +103,7 @@ try {
       await panel.screenshot({path:".local-work/error-history/"+theme+"-"+viewport.width+".png"});
       report.push({theme,width:viewport.width,mode:"ready",snapshots:7,canvases:2,gaps:1});
     }
-    for(mode of ["no-traffic","empty","restart","unavailable","not-configured","duplicate","future","malformed","missing","digest","browser-spike","browser-reset"]) {
+    for(mode of ["no-traffic","empty","restart","unavailable","not-configured","duplicate","future","malformed","missing","digest","browser-spike","browser-reset","target-transition","target-transition-empty"]) {
       await open();const panel=page.locator(".error-history");
       if(mode==="no-traffic") assert.match(await panel.textContent(),/No traffic/);
       if(mode==="empty") assert.match(await panel.textContent(),/Coverage is unknown/);
@@ -117,6 +121,21 @@ try {
       }
       if(mode==="restart") assert.equal(await panel.getAttribute("data-browser-gaps"),"1");
       if(mode==="unavailable") {assert.equal(await panel.getAttribute("data-error-samples"),"6");assert.match(await panel.textContent(),/latest application snapshot is unavailable/);}
+      if(mode.startsWith("target-transition")) {
+        const boundary=panel.locator(".scope-transition");await boundary.locator("summary").focus();await page.keyboard.press("Enter");
+        assert.match(await boundary.textContent(),/New target-scoped timeline/);
+        assert.match(await boundary.textContent(),/hackathon-website to hacker-portal/);
+        assert.match(await boundary.textContent(),/Earlier samples were not reassigned or backfilled/);
+        assert.match(await boundary.textContent(),/Older public snapshots remain in Git history/);
+        assert.ok(await boundary.getAttribute("data-target-transition-at"));
+        assert.equal(await panel.getAttribute("data-error-samples"),mode==="target-transition-empty"?"0":"7");
+        for (const appearance of ["light","dark"]) {
+          if(await page.evaluate(()=>document.documentElement.getAttribute("data-theme"))!==appearance) await page.getByRole("button",{name:"Dark theme"}).click();
+          assert.equal(await page.evaluate(()=>document.documentElement.getAttribute("data-theme")),appearance);
+          assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+          await panel.screenshot({path:".local-work/error-history/"+mode+"-"+appearance+"-"+viewport.width+".png"});
+        }
+      }
       assert.equal(await page.locator(".tag.up").count(),1,"optional history must not change probe status: "+mode);
       report.push({width:viewport.width,mode});
     }
@@ -132,5 +151,5 @@ try {
   }
   assert.deepEqual(errors,[]);
   await writeFile(".local-work/error-history/browser-report.json",JSON.stringify({report,errors,polls},null,2));
-  console.log("Error-history browser checks passed: desktop/mobile, both themes, ranges, exact keyboard timestamps, gaps/restart, no traffic, empty, unavailable, unconfigured, future/duplicate/malformed/missing/digest, browser-only spike, live polling and staleness.");
+  console.log("Error-history browser checks passed: desktop/mobile, both themes, ranges, exact keyboard timestamps, gaps/restart, no traffic, empty, unavailable, unconfigured, future/duplicate/malformed/missing/digest, browser-only spike, fresh/empty target transitions with theme/keyboard disclosure, live polling and staleness.");
 }finally{await browser.close();await new Promise(r=>server.close(r));}

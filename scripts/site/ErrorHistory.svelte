@@ -47,6 +47,12 @@
   {#if messages[state]}<p role="status" class="notice">{messages[state]}</p>{/if}
   {#if history && !configured && state !== "not-configured"}<p>Application error history is not configured for this service.</p>{/if}
   {#if configured}
+    {#if history.targetTransition}
+      <details class="scope-transition" data-target-transition-at={history.targetTransition.checkedAt}>
+        <summary>New target-scoped timeline · {compactTimestampLabel(history.targetTransition.checkedAt)}</summary>
+        <p>Target set change observed at {detailedTimestampLabel(history.targetTransition.checkedAt)} from {history.targetTransition.previousSiteSlugs.join(", ")} to {history.siteSlugs.join(", ")}. Earlier samples were not reassigned or backfilled. Older public snapshots remain in Git history.</p>
+      </details>
+    {/if}
     {#if latest}
       <dl class="metrics">
         <div><dt>Server 5xx</dt><dd>{percent(latest.server.error5xxCount, latest.server.requestCount)}</dd><small>{latest.server.error5xxCount} of {latest.server.requestCount} requests</small></div>

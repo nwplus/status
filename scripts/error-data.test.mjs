@@ -61,3 +61,16 @@ test("an unavailable collection retains verified prior history without asserting
   assert.equal((await readErrorHistory(h,newer,{...artifacts,errorHistorySha256:"0".repeat(64)},["hacker-portal"],now+300000)).state,"invalid-history");
   assert.equal((await readErrorHistory(null,{checkedAt:newer.checkedAt,errorHistoryCollectionState:"unavailable"},{errorHistoryCollectionState:"unavailable"},["hacker-portal"],now+300000)).state,"unavailable");
 });
+
+test("the common fresh-scope boundary is verified and preserved when collection is temporarily empty",async()=>{
+  const h=JSON.parse(readFileSync(new URL("./fixtures/error-target-transition-v1.json",import.meta.url)));
+  const heartbeat={checkedAt:h.checkedAt,errorHistorySha256:hash(h),errorHistoryCollectionState:"written"};
+  const manifest={errorHistorySha256:hash(h),errorHistoryCollectionState:"written"};
+  const verified=await readErrorHistory(h,heartbeat,manifest,["hacker-portal"],now);
+  assert.equal(verified.state,"ready");assert.deepEqual(verified.history.targetTransition,h.targetTransition);
+  const empty={...h,state:"unavailable",samples:[]};
+  const waiting=await readErrorHistory(empty,{...heartbeat,errorHistorySha256:hash(empty)},{...manifest,errorHistorySha256:hash(empty)},["hacker-portal"],now);
+  assert.equal(waiting.state,"unavailable");assert.equal(waiting.history.samples.length,0);assert.deepEqual(waiting.history.targetTransition,h.targetTransition);
+  const bad=structuredClone(h);bad.targetTransition.previousSampleCheckedAt=bad.samples[0].checkedAt;
+  assert.equal((await readErrorHistory(bad,{...heartbeat,errorHistorySha256:hash(bad)},{...manifest,errorHistorySha256:hash(bad)},["hacker-portal"],now)).state,"invalid-history");
+});
