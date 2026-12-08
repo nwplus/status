@@ -59,6 +59,7 @@ let rateLimited = false;
 let missingSummary = false;
 let useExportedSnapshot = false;
 let periodFixture = false;
+let homeHistoryFixture = "";
 let detailPublication = false;
 let timeBoundaryFixture = false;
 let graphStatusFixture = false;
@@ -104,12 +105,12 @@ try {
         })),
       };
       const { checkedAt: _checkedAt, sites: _sites, ...manifest } = heartbeat;
-      const periodDays = detailPublication ? [0.25, 0] : graphStatusFixture ? [0.75, 0.5, 0.25, 0] : timeBoundaryFixture ? [1.25, 0] : [400, 45, 12, 3, 0.25];
+      const periodDays = homeHistoryFixture === "mixed" ? [10 / 1440, 5 / 1440, 0] : homeHistoryFixture === "empty" ? [400] : homeHistoryFixture === "dense" ? [3, ...Array.from({length: 40}, (_, i) => i * 5 / 1440)].reverse() : detailPublication ? [0.25, 0] : graphStatusFixture ? [0.75, 0.5, 0.25, 0] : timeBoundaryFixture ? [1.25, 0] : [400, 45, 12, 3, 0.25];
       const periodBase = detailPublication ? fixtureNow : timeBoundaryFixture || graphStatusFixture ? fixtureNow : publishedAt;
       const times = periodDays.map((days) => new Date(periodBase - days * 86400000).toISOString());
       const chartRows = (make) => Object.fromEntries(config.sites.map(({slug}) => [slug, times.map(make)]));
       const datedResponseTimes = periodFixture ? chartRows((checkedAt, index) => ({checkedAt, ms: 125 + (detailPublication ? index * 40 : 0)})) : artifactLatency;
-      const availability = periodFixture ? chartRows((checkedAt, index) => ({checkedAt, status: graphStatusFixture ? ["up", "degraded", "down", "unknown"][index] : "up"})) : statusHistory;
+      const availability = periodFixture ? chartRows((checkedAt, index) => ({checkedAt, status: homeHistoryFixture === "mixed" ? ["down", "degraded", "up"][index] : graphStatusFixture ? ["up", "degraded", "down", "unknown"][index] : "up"})) : statusHistory;
       const availabilityHistoryText = JSON.stringify(availability);
       heartbeat.availabilityHistorySha256 = manifest.availabilityHistorySha256 = createHash("sha256").update(availabilityHistoryText).digest("hex");
       manifest.datedResponseTimesSha256 = createHash("sha256").update(JSON.stringify(datedResponseTimes)).digest("hex");
@@ -331,6 +332,73 @@ try {
   fresh = true;
   fixtureNow = publishedAt;
   periodFixture = true;
+  // Home must use the same dated history and full time domain as the detail charts.
+  fixtureNow = publishedAt;
+  await page.clock.setFixedTime(new Date(fixtureNow));
+  await page.goto(`${origin}${prefix}/`);
+  await page.locator(".live-status .availability-link").first().waitFor();
+  assert.equal(await page.locator('input[name="d"]').count(), 4);
+  assert.equal(await page.locator('#data_all').count(), 0);
+  assert.equal(await page.locator('label[for="data_year"]').textContent(), "365d");
+  for (const [window, days, count] of [["week", 7, 2], ["day", 1, 1], ["month", 30, 3], ["year", 365, 4]]) {
+    await page.locator('label[for="data_' + window + '"]').click();
+    for (const card of await page.locator(".live-status article").all()) {
+      const chart = card.locator(".availability-link");
+      assert.equal(await chart.locator(".availability-segment").count(), count);
+      const start = Date.parse(await chart.getAttribute("data-window-start"));
+      const end = Date.parse(await chart.getAttribute("data-window-end"));
+      assert.equal(end, fixtureNow);
+      assert.equal(end - start, days * 86400000);
+      const last = chart.locator(".availability-segment").last();
+      const expected = (days - 0.25) / days * 100;
+      assert.ok(Math.abs(parseFloat(await last.evaluate((el) => el.style.left)) - Math.min(99.8, expected)) < 0.01);
+      assert.match(await card.locator(".history-coverage").textContent(), /Blank time has no recorded checks/);
+      assert.equal(await chart.locator(".availability-bar").evaluate((el) => getComputedStyle(el).position), "relative");
+      assert.equal(await last.evaluate((el) => getComputedStyle(el).position), "absolute");
+    }
+  }
+  await page.setViewportSize({width: 390, height: 844});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.screenshot({path: ".build/home-ranges-390.png", fullPage: true});
+  await page.setViewportSize({width: 1280, height: 900});
+  await page.screenshot({path: ".build/home-ranges-1280.png", fullPage: true});
+  homeHistoryFixture = "dense";
+  await page.reload();
+  await page.locator(".live-status .availability-link").first().waitFor();
+  assert.equal(await page.locator(".live-status article").first().locator(".availability-segment").count(), 41);
+  await page.locator('label[for="data_day"]').click();
+  assert.equal(await page.locator(".live-status article").first().locator(".availability-segment").count(), 40);
+  const priorHomeEnd = Date.parse(await page.locator(".live-status .availability-link").first().getAttribute("data-window-end"));
+  fixtureNow += 60000;
+  await page.clock.setFixedTime(new Date(fixtureNow));
+  await page.clock.fastForward(60001);
+  await page.waitForFunction((prior) => Date.parse(document.querySelector(".live-status .availability-link")?.dataset.windowEnd) > prior, priorHomeEnd);
+  assert.equal(await page.locator('#data_day').isChecked(), true);
+  homeHistoryFixture = "empty";
+  await page.reload();
+  await page.getByText("No recorded checks in the selected period.", {exact: true}).first().waitFor();
+  assert.equal(await page.locator(".live-status .availability-segment").count(), 0);
+  homeHistoryFixture = "mixed";
+  await page.reload();
+  await page.locator(".live-status .availability-link").first().waitFor();
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({width, height: 900});
+    for (const window of ["week", "year"]) {
+      await page.locator('label[for="data_' + window + '"]').click();
+      for (const card of await page.locator(".live-status article").all()) {
+        const marks = card.locator(".availability-segment");
+        assert.equal(await marks.count(), 3);
+        const downVisible = await card.locator(".availability-segment.down").evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === el;
+        });
+        assert.equal(downVisible, true, "A later healthy check must not cover an outage");
+        assert.match(await card.locator(".history-coverage").textContent(), /Overlapping marks show the most severe status/);
+        assert.match(await card.locator(".availability-link").getAttribute("aria-label"), /1 up, 1 degraded, 1 down/);
+      }
+    }
+  }
+  homeHistoryFixture = "";
   for (const {slug} of config.sites) {
     fixtureNow = publishedAt;
     await page.clock.setFixedTime(new Date(fixtureNow));
@@ -418,7 +486,8 @@ try {
   await page.reload();
   await page.getByText("Monitoring checks completed recently.").waitFor();
   const boundaryLabels = await page.locator(".availability-scale").first().locator("span").allTextContents();
-  assert.deepEqual(boundaryLabels, ["Yesterday 11:30 PT", "Today 17:30 PT"]);
+  assert.deepEqual(boundaryLabels, ["Nov 30 17:30 PT", "Today 17:30 PT"]);
+  assert.match(await page.locator(".history-coverage").first().textContent(), /Coverage: Yesterday 11:30 PT to Today 17:30 PT/);
   assert.doesNotMatch(boundaryLabels.join(" "), /UTC/);
 
   const context2 = await browser.newContext({ serviceWorkers: "block", timezoneId: "Asia/Tokyo" });
@@ -455,8 +524,8 @@ try {
   const boundaryLabels2 = await page2.locator(".availability-scale").first().locator("span").allTextContents();
   assert.deepEqual(boundaryLabels2, boundaryLabels);
   for (const [now, expected] of [
-    ["2026-12-08T06:30:00Z", ["Yesterday 17:30 PT", "Today 23:30 PT"]],
-    ["2026-12-08T07:30:00Z", ["Dec 6 18:30 PT", "Today 00:30 PT"]],
+    ["2026-12-08T06:30:00Z", ["Nov 30 23:30 PT", "Today 23:30 PT"]],
+    ["2026-12-08T07:30:00Z", ["Dec 1 00:30 PT", "Today 00:30 PT"]],
   ]) {
     fixtureNow = Date.parse(now);
     for (const tab of [page, page2]) {

@@ -81,7 +81,7 @@ matches to recorded availability; unmatched samples stay neutral. Graphs and car
 follow status in both themes, including when the theme changes on an open page.
 Detail charts retain all available recorded Git publications within the last 365 days, not just the recent 28 checks or 96 samples. The history starts when monitoring records began; selecting a year does not invent a year of measurements. Historical latency pairs each value with the same summary row’s oldest contributing probe timestamp. The page shows unknown availability after twenty
 minutes without matching, validated data. Incident comments are escaped text. The public page never
-accepts GitHub credentials. Each live-status card shows a status badge and compact availability history bar linked to its full history; the navigation toggle switches between light
+accepts GitHub credentials. Each live-status card shows a status badge and a range-aware availability history bar linked to its full history. Home offers 24h, 7d, 30d and 365d once each; its axis spans the selected window, marks use their recorded timestamps with overlapping marks prioritizing down, degraded, unknown, then up, and coverage text distinguishes available records from blank, unmeasured time. Home and detail views use the same validated full-history snapshot, without a last-28-check truncation; the navigation toggle switches between light
 and black dark themes. The locked site build also runs when monitoring history
 changes, keeping both graphs current.
 

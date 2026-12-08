@@ -335,6 +335,13 @@ await replaceOnce("src/components/LiveStatus.svelte", `  let { apiBaseUrl, userC
 await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  let sites = [];
   let availabilityHistory = {};
   let responseHistory = {};
+  let historyNow = Date.now();
+  $: windowEnd = historyNow;
+  $: windowStart = windowEnd - ({ day: 1, week: 7, month: 30, year: 365 }[selected] || 7) * 86400000;
+  $: visibleHistory = Object.fromEntries(Object.entries(availabilityHistory).map(([slug, checks]) => [slug,
+    checks.filter((check) => Date.parse(check.checkedAt) >= windowStart && Date.parse(check.checkedAt) <= windowEnd)
+      .sort((left, right) => Date.parse(left.checkedAt) - Date.parse(right.checkedAt)),
+  ]));
 
   function sparklinePoints(values = []) {
     if (values.length < 2) return "";
@@ -383,7 +390,7 @@ await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  le
         : "check " + (index + 1);
       return label + ": " + check.status;
     }).join(", ");
-    return site.name + " recent availability history, oldest to newest: " + timeline + ". " + summary + ". Open full history.";
+    return site.name + " availability history in the selected period, oldest to newest: " + timeline + ". " + summary + ". Blank time has no recorded checks. Open full history.";
   }
 
 `);
@@ -421,7 +428,8 @@ await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
         sites = result.sites;
         monitorAvailable = result.available;
         monitorFresh = result.fresh;
-        availabilityHistory = Object.fromEntries(Object.entries(result.chartData.availability).map(([slug, checks]) => [slug, checks.slice(-28)]));
+        availabilityHistory = result.chartData.availability;
+        historyNow = Date.now();
       } catch { monitorFresh = false; monitorAvailable = false; }
       loading = false;
       if (form) form.classList.remove("changed");
@@ -441,15 +449,18 @@ await replaceOnce("src/components/LiveStatus.svelte", `    {/each}
     <p role="status">Monitoring data unavailable; current availability is unknown.</p>
   {/if}
 </section>`);
-await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `                {#if availabilityHistory[site.slug] && availabilityHistory[site.slug].length}
-          <a class="availability-link" data-time-zone={STATUS_TIME_ZONE} href={\`\${config.path}/history/\${site.slug}\`} aria-label={availabilityLabel(site, availabilityHistory[site.slug])}>
+await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `                {#if visibleHistory[site.slug] && visibleHistory[site.slug].length}
+          <a class="availability-link" data-time-zone={STATUS_TIME_ZONE} data-window-start={new Date(windowStart).toISOString()} data-window-end={new Date(windowEnd).toISOString()} href={\`\${config.path}/history/\${site.slug}\`} aria-label={availabilityLabel(site, visibleHistory[site.slug])}>
             <span class="availability-bar" aria-hidden="true">
-              {#each availabilityHistory[site.slug] as check}
-                <span class={\`availability-segment \${check.status}\`} title={detailedTimestampLabel(check.checkedAt) + ": " + check.status}></span>
+              {#each visibleHistory[site.slug] as check}
+                <span class={\`availability-segment \${check.status}\`} style={"left:" + Math.max(0.2, Math.min(99.8, (Date.parse(check.checkedAt) - windowStart) / (windowEnd - windowStart) * 100)) + "%"} title={detailedTimestampLabel(check.checkedAt) + ": " + check.status}></span>
               {/each}
             </span>
-            <span class="availability-scale" aria-hidden="true"><span>{compactTimestampLabel(availabilityHistory[site.slug][0].checkedAt)}</span><span>{compactTimestampLabel(availabilityHistory[site.slug][availabilityHistory[site.slug].length - 1].checkedAt)}</span></span>
+            <span class="availability-scale" aria-hidden="true"><span>{compactTimestampLabel(windowStart)}</span><span>{compactTimestampLabel(windowEnd)}</span></span>
           </a>
+          <p class="history-coverage">{visibleHistory[site.slug].length} recorded checks · Coverage: {compactTimestampLabel(visibleHistory[site.slug][0].checkedAt)} to {compactTimestampLabel(visibleHistory[site.slug][visibleHistory[site.slug].length - 1].checkedAt)}. Blank time has no recorded checks. Overlapping marks show the most severe status.</p>
+        {:else}
+          <p class="history-coverage" role="status">No recorded checks in the selected period.</p>
         {/if}
         <a class="history-link" href={\`\${config.path}/history/\${site.slug}\`}>
           View availability history <span aria-hidden="true">↗</span>
@@ -511,22 +522,28 @@ await replaceOnce("src/components/LiveStatus.svelte", `  .data {
     margin: 1rem 0 0.15rem;
     text-decoration: none;
   }
+  .history-coverage { font-size: 0.75rem; opacity: 0.72; }
   .availability-bar {
-    display: flex;
-    gap: 2px;
+    display: block;
+    position: relative;
+    isolation: isolate;
+    background: rgba(128,128,128,0.08);
     height: 0.7rem;
     width: 100%;
   }
   .availability-segment {
     background: var(--availability-unknown-color);
     border-radius: 2px;
-    flex: 1 1 0;
-    min-width: 2px;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    transform: translateX(-50%);
   }
-  .availability-segment.up { background: var(--availability-up-color); }
-  .availability-segment.down { background: var(--availability-down-color); }
-  .availability-segment.degraded { background: var(--availability-degraded-color); }
-  .availability-segment.unknown { background: var(--availability-unknown-color); }
+  .availability-segment.up { background: var(--availability-up-color); z-index: 1; }
+  .availability-segment.down { background: var(--availability-down-color); z-index: 4; }
+  .availability-segment.degraded { background: var(--availability-degraded-color); z-index: 3; }
+  .availability-segment.unknown { background: var(--availability-unknown-color); z-index: 2; }
   .availability-scale {
     color: inherit;
     display: flex;
@@ -541,6 +558,11 @@ await replaceOnce("src/components/LiveStatus.svelte", `  .data {
     outline: 2px solid currentColor;
     outline-offset: 3px;
   }`);
+const liveStatusPath = join(site, "src/components/LiveStatus.svelte");
+const liveStatusSource = await readFile(liveStatusPath, "utf8");
+const allRange = /    <div>\s*<input\s+value="all"[\s\S]*?<\/div>/g;
+if ([...liveStatusSource.matchAll(allRange)].length !== 1) throw new Error("Expected one all-time range control");
+await writeFile(liveStatusPath, liveStatusSource.replace(allRange, ""));
 await replaceOnce("src/components/Nav.svelte", '  import config from "../data/config.json";\n', '  import config from "../data/config.json";\n  import { onMount } from "svelte";\n');
 await replaceOnce("src/components/Nav.svelte", `  export let segment;
 </script>`, `  export let segment;
