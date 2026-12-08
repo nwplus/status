@@ -1,7 +1,7 @@
 <script>
   import { onMount } from "svelte";
   import config from "../data/config.json";
-  import { watchIncidents, incidentPhase, issueTime } from "../utils/incident-data.mjs";
+  import { watchIncidents, issueTime } from "../utils/incident-data.mjs";
   export let closed = false;
   export let maintenance = false;
   export let slug = null;
@@ -21,13 +21,13 @@
     {#if incidents.length}
       <h2>{maintenance ? (closed ? "Past scheduled maintenance" : "Scheduled maintenance") : closed ? "Past incidents" : "Active incidents"}</h2>
       {#each incidents as incident (incident.number)}
-        <article class={closed ? "link" : "down down-active link"}>
+        <article data-incident-number={incident.number} class={closed ? "link" : "down down-active link"}>
           <div class="f">
             <div>
               <h4>{incident.title}</h4>
-              <p>{incidentPhase(incident)} · <time datetime={incident.created_at} title={issueTime(incident.created_at)}>{issueTime(incident.created_at)}</time></p>
+              <p data-incident-phase={incident.phase}>{incident.phase} · <time datetime={incident.created_at} title={issueTime(incident.created_at)}>{issueTime(incident.created_at)}</time></p>
               {#if incident.closed_at}<p>{incident.labels.includes("maintenance") ? "Completed" : "Resolved"} <time datetime={incident.closed_at}>{issueTime(incident.closed_at)}</time> · {Math.max(0, (Date.parse(incident.closed_at) - Date.parse(incident.created_at)) / 60000).toFixed(0)} minutes</p>{/if}
-              <p>{#if incident.start}Scheduled: {issueTime(incident.start)}{#if incident.end} to {issueTime(incident.end)}{/if} · {/if}{incident.comments} updates · Updated <time datetime={incident.updated_at}>{issueTime(incident.updated_at)}</time></p>
+              <p>{#if incident.start}Scheduled: {issueTime(incident.start)}{#if incident.end} to {issueTime(incident.end)}{/if} · {/if}{incident.comments == null ? "Unknown number of" : incident.comments} updates · Updated <time datetime={incident.updated_at}>{issueTime(incident.updated_at)}</time></p>
             </div>
             <div class="f r"><a href={`${config.path}/incident/${incident.number}`}>Incident #{incident.number}</a></div>
           </div>

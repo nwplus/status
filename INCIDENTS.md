@@ -64,34 +64,91 @@ state recovery evidence; do not reset the branch to clear an error.
 ## Public status updates
 
 Active incidents, resolved history and incident details poll GitHub directly
-every five minutes while mounted. Issue title/body/state and edited comments
-refresh without reload; closure moves the incident to resolved history.
-`identified`, `monitoring` or `investigating` labels override text status.
-Otherwise the most recently edited body/comment `Status:` directive supplies
-Investigating, Identified or Monitoring. Closed issues are Resolved. The initial
-automated issue has no phase label, so later comment updates are not hidden by
-an unchanged initial label. Scheduled maintenance retains its separate labels,
-scheduled times and Completed phase.
+while mounted. Issue title/body/state and edited comments refresh without reload;
+closure moves the incident to resolved history. Closed issues are Resolved.
+Scheduled maintenance retains its labels, scheduled times and Completed phase.
 
-All Home incident/maintenance sections share one all-state issue-list request,
-including closed incidents. A detail uses one issue and one comments request per
-poll. Each endpoint follows at most ten 100-item pages, uses ETag/304 where
-available, and stops on incomplete pagination instead of showing an empty list.
-The API is anonymous: GitHub's usual 60 requests/hour/IP budget is shared with
-other visitors/tools behind that IP; 304 is not promised free for anonymous
-requests. One-page Home costs about 12 requests/hour; a one-page detail about
-24, before navigation and other callers. Large histories can exhaust this.
-403/429 honors Retry-After/reset and never asks for a visitor token. Failed
-updates retain clearly marked last-known content, never a healthy/zero fallback.
-The GitHub link remains available. No issue-event-triggered rebuild is required:
-GITHUB_TOKEN-generated issue/comment events normally do not trigger workflows,
-but this direct polling path still observes them.
+### Phase authority and chronology
+
+Home and detail use the same phase resolver and projected GitHub author metadata:
+
+- Repository-controlled `monitoring`, `identified` and `investigating` labels
+  override text (in that priority order if conflicting labels coexist).
+- Valid GitHub `User` identities with `OWNER`, `MEMBER` or `COLLABORATOR`
+  association may supply a phase directive. This explicit policy trusts members
+  of this organization as incident maintainers; it is not a live calculation of
+  fine-grained repository write permissions. Owners must approve this membership
+  boundary during review, or narrow it before publishing the feature.
+- The only explicitly trusted automation is `github-actions[bot]`, GitHub user
+  ID `41898282`, type `Bot`. It is trusted only in `nwplus/status`, on an issue
+  itself authored by that exact identity and labelled `incident-automation`.
+  An arbitrary bot, a matching-looking login with a different ID/type, or a bot
+  with a maintainer association is not enough. The canonical identity was checked
+  using GitHub's public user API on December 8, 2026.
+- Other associations, including contributors and `NONE`, cannot direct phase.
+  Missing/unknown association or malformed identity is discussion-only. A
+  community-authored issue body does not gain phase authority just because a
+  maintainer later applies `status`. Maintainer-controlled labels or a trusted
+  maintainer comment can still supply the phase.
+
+Identity includes the API's numeric user ID, restricted canonical login, type
+and association. Comment/body text cannot supply those fields. Discussion is
+attributed by login (or Unknown author) and marked Discussion; trusted records
+are marked Maintainer update or Automation update. The first nonempty line must
+be exactly `Status: Investigating`, `Status: Identified` or `Status: Monitoring`.
+Quotes and directive-looking text later in a discussion are not commands.
+
+The newest trusted comment directive uses the comment's own `updated_at`.
+On timestamp ties, a comment wins over the body, then the greater comment ID
+breaks comment ties deterministically. GitHub's `issue.updated_at` is an activity
+clock, not a body-edit clock: new comments must not reset an unchanged initial
+Investigating body above a later Identified/Monitoring comment.
+
+A first-seen body directive is a baseline at `created_at`. The shared client
+advances that body's phase clock only when it actually observes the directive
+change, using that revision's activity clock as an upper bound. Body copy edits
+without a directive change do not override newer comments. Home/detail within
+that client share this observation history and resolver. Current manual body
+text always refreshes. GitHub's anonymous REST response does not reveal the true
+historical body-edit time: a cold visitor cannot reconstruct an edit made before
+its first read. It therefore conservatively prefers newer trusted comments.
+Use a phase label or a new trusted comment for an unambiguous override across
+all visitors; this implementation does not invent a missing body-edit timestamp.
+
+### Anonymous requests and failure states
+
+All Home incident/maintenance sections share one all-state list stream, including
+closed history, plus fully paginated comments only for open status incidents
+with comments and no explicit phase label. Closed history, maintenance and
+phase-labelled issues need no Home comment reads. Missing comment counts trigger
+a read, not an assumed zero. Detail reads its issue and comments. Shared streams
+reuse ETags, in-flight requests, cache, body observations and a request budget.
+Each endpoint follows at most ten 100-item pages; incomplete pagination fails
+closed. If any required comment read fails, the phase view is unavailable rather
+than silently presenting the old body phase as current.
+
+Polling has a five-minute minimum. With one list page and N open incidents each
+having one comments page, a Home refresh costs 1+N requests: about 12/hour with
+no comments, 24 with one active comment history, 36 with two. A one-page detail
+costs about 24/hour. Higher per-refresh cost lengthens the polling interval to
+target at most 36 requests/hour for that stream. A shared client also caps its
+rolling-hour requests at 48, including conditional 304s, leaving some headroom.
+GitHub's anonymous 60/hour/IP quota is still shared with other tabs, visitors,
+navigation and tools behind that IP; these local controls cannot guarantee
+account/IP-wide capacity. 304 is not promised free for anonymous requests.
+403/429 respects Retry-After/reset. No visitor token or credential is requested.
+
+Failed updates retain explicitly marked last-known content, not a healthy/zero
+fallback. A fixed GitHub link remains available. No issue-event-triggered rebuild
+is required: GITHUB_TOKEN-generated issue/comment events normally do not trigger
+workflows, but direct issue/comment polling still observes them.
 
 Public automated text is fixed copy, configured service identity and exact
-observation times. No paths, raw logs, stacks, headers, report text, private URLs
-or user data are projected. Manual public issue/comment text is rendered only
-as escaped, wrapping text, not HTML/Markdown. Links are built from fixed GitHub
-repository/issue/comment identifiers, not author-supplied URLs.
+observation times. No paths, raw logs, stacks, headers, private URLs or user data
+are projected. Manual public issue/comment text is escaped, wrapping text, never
+HTML/Markdown. Links are built from fixed repository/issue/comment identifiers,
+not author-supplied URLs. Public author metadata is retained for attribution and
+phase provenance, not expanded into private user profiles.
 
 ## Slack remains owned by Grafana
 
@@ -100,24 +157,53 @@ synthetic rules remain the sole outage-notification owner. Their existing timing
 (two-minute pending, latest probe in ten minutes per the current runbook) differs
 from these proposed public-incident thresholds; alignment is a separate approval.
 
-A newly observed server episode does not emit while the same service has a
-current failed HTTP probe: the existing synthetic rule owns that outage. If a
-server alert was already firing before a later probe failure, it is not falsely
-resolved to silence it. Review mixed-cause grouping in the actual Grafana route
-before activation; this code cannot retrospectively deduplicate notifications
-from two independent pre-existing rules.
+A new server alert is suppressed while the same service already has a current
+failed HTTP probe, because the existing synthetic rule owns that outage. This
+suppression applies only before a server series has potentially been published.
+An already-published **or ambiguously-published** active server series keeps
+refreshing `1` through later failed/unknown probes and missing/error telemetry.
+Never silence it by dropping the series or sending an unearned recovery `0`.
+Mixed-cause routing still requires review: this cannot retrospectively deduplicate
+messages from two independent existing Grafana rules.
 
-Server episodes can publish the fixed gauge
+Server episodes publish the fixed gauge
 `nwplus_status_server_incident_active{environment="production",service="…"}`
 to the existing Grafana Cloud Prometheus remote-write endpoint. Only approved
-service labels and 0/1 values are encoded. The bridge uses standard remote-write
-v1 protobuf/raw Snappy, no new dependency or service. A metric outbox is persisted
-before sending. Ambiguous sends retry the exact timestamp/value, which represents
-the same Prometheus sample; no changing event IDs or per-run labels are used.
-Unknown telemetry never sends a recovery zero. Known active server incidents
-remain active through missing data. Human closure may explicitly end the alert.
-A failed bridge fails the Actions run and retains its outbox. Very old rejected
-samples require operator reconciliation, not automatic deletion of the outbox.
+service labels and 0/1 values are encoded with standard remote-write v1
+protobuf/raw Snappy, without another dependency or service.
+
+Durable `notificationSeries` state and `metricOutbox` are saved together before
+attempting network delivery. A `1` intent is latched active even if the response
+is lost. Restart recovery also latches older persisted outbox intents before
+replaying them. The latch survives clearing the outbox after successful delivery
+and does not depend on the current probe/source remaining available. Missing,
+malformed or unreadable Git telemetry still refreshes known active notification
+series, while the Actions run reports source unavailability after that attempt.
+Issue-reconciliation errors likewise do not silently stop those refreshes.
+
+A previous sample is first retried with its exact timestamp/value. If it is
+rejected or ambiguous, a newly saved current sample may supersede it using the
+same stable series identity and current authorized lifecycle value. Old rejected
+`1` samples therefore cannot permanently block a fresh active heartbeat. This
+is not an unrecorded outcome reset or a new per-run alert identity. Delivery
+failure leaves the latest durable outbox for the next run.
+
+Only explicit trusted recovery (including the healthy-observation hysteresis)
+or an allowed human issue closure authorizes transition to `0`. A previously
+authorized resolution may continue refreshing `0`; it describes incident state,
+not a claim that missing service telemetry is healthy. Unknown data alone cannot
+resolve an active latch. Scope changes or malformed notification state require
+operator reconciliation, not deletion or inferred recovery.
+
+Grafana's `KeepLast` for whole-query NoData does **not** cover a missing series
+when another service still returns data: `last_over_time(...[20m])` eventually
+expires, and Grafana may resolve/evict that one instance as MissingSeries. The
+persisted active heartbeat prevents this while the runner/state store and
+Grafana ingestion remain operational. Tests model two services, a probe outage
+longer than 25 minutes, continuing zeros for the other service, ambiguous sends,
+restart, and eventual explicit recovery. A stopped runner, unavailable credentials,
+state store or ingestion service can still interrupt refreshes; keep those
+operational failures visible rather than promise fail-proof alert delivery.
 
 `scripts/incident-grafana-rule.mjs` constructs a real **paused** provisioning rule
 body from verified folder, datasource and organization IDs. It queries this

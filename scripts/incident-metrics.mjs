@@ -21,20 +21,62 @@ export function metricBody(rows, allowedSlugs) {
   const literal = body.length < 60 ? Buffer.from([size << 2]) : size < 256 ? Buffer.from([60 << 2, size]) : Buffer.from([61 << 2, size & 255, size >> 8]);
   return Buffer.concat([uint(body.length), literal, body]);
 }
+function attemptedActive(state, service) {
+  return state.notificationSeries?.[service]?.active === true || state.metricOutbox?.some((row) => row.service === service && row.value === 1);
+}
 export function metricRows(state, observations, now, configuredSlugs) {
   return configuredSlugs.flatMap((service) => {
     const record = state.services[service], ep = record?.episode;
-    // Absence, unknown or no traffic cannot resolve an existing Grafana alert.
-    if (ep?.causes.includes("server") && !ep.humanClosed) {
-      // A concurrently failing HTTP probe already has a Grafana-owned outage alert.
-      // Never send a false recovery zero to silence an earlier server alert.
-      if (observations[service]?.probe.value === "bad") return [];
+    const active = attemptedActive(state, service), known = state.notificationSeries?.[service];
+    const recovered = observations[service]?.server.value === "healthy" && record?.signals.server.valid && record.signals.server.healthy >= 2 &&
+      observations[service]?.probe.value === "healthy" && record?.signals.probe.valid;
+    if (ep?.humanClosed || (ep ? !!ep.recoveredAt : recovered)) return [{service, value: 0, at: now}];
+    // A potentially published series must not disappear while another service remains present.
+    // Grafana MissingSeries eviction is distinct from whole-query NoData/KeepLast.
+    if (active) return [{service, value: 1, at: now}];
+    if (ep?.causes.includes("server") && !ep.recoveredAt) {
+      if (observations[service]?.probe.value === "bad") return []; // Only NEW alerts are suppressed.
       return [{service, value: 1, at: now}];
     }
-    if (observations[service]?.server.value === "healthy" && record?.signals.server.healthy >= 2) return [{service, value: 0, at: now}];
-    if (ep?.humanClosed) return [{service, value: 0, at: now}];
+    // Refresh a previously authorized resolution, not an inferred healthy-service zero.
+    if (known?.active === false) return [{service, value: 0, at: now}];
     return [];
   });
+}
+export function rememberMetricBatch(state, rows) {
+  if (!Array.isArray(rows) || rows.some((r) => ![0, 1].includes(r.value) || !Number.isSafeInteger(r.at) || r.at <= 0 || typeof r.service !== "string")) throw new Error("Invalid persisted metric intent");
+  state.notificationSeries ||= {};
+  for (const row of rows) {
+    const prior = state.notificationSeries[row.service];
+    state.notificationSeries[row.service] = {active: row.value === 1,
+      firstAttemptAt: prior?.active === (row.value === 1) && Number.isSafeInteger(prior.firstAttemptAt) ? prior.firstAttemptAt : row.at,
+      lastAttemptAt: row.at};
+  }
+}
+export async function publishMetrics(state, observations, now, slugs, {save, deliver}) {
+  const pending = state.metricOutbox || [];
+  metricBody(pending, slugs); // Validate old outboxes before interpreting a value as an authorized resolution.
+  for (const [service, record] of Object.entries(state.notificationSeries || {})) {
+    if (!slugs.includes(service) || !record || typeof record.active !== "boolean") throw new Error("Notification series requires operator reconciliation");
+  }
+  let pendingError = null;
+  if (pending.length) {
+    rememberMetricBatch(state, pending); // Includes old-format outboxes after restart.
+    await save(state);
+    try {await deliver(pending);}
+    catch (error) {pendingError = error;}
+    if (!pendingError) {state.metricOutbox = []; await save(state);}
+  }
+  const rows = metricRows(state, observations, now, slugs);
+  if (!rows.length) {if (pendingError) throw pendingError; return;}
+  // Save both the attempted-series latch and outbox BEFORE any new network request.
+  // A newer authorized value supersedes a rejected/ambiguous old sample, not its lifecycle.
+  state.metricOutbox = rows;
+  rememberMetricBatch(state, rows);
+  await save(state);
+  await deliver(rows);
+  state.metricOutbox = [];
+  await save(state);
 }
 export async function deliverMetrics(rows, {url, user, token, allowedHost, fetchImpl = fetch}, allowedSlugs) {
   if (!rows.length) return;

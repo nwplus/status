@@ -113,10 +113,10 @@ test("metrics stay Grafana-owned, stable cardinality, no false recovery, valid r
  await assert.rejects(deliverMetrics(rows,{...options,url:"https://elsewhere.example/api/prom/push"},["portal"]));
  await assert.rejects(deliverMetrics(rows,{...options,fetchImpl:async()=>({ok:false,status:503})},["portal"]),/503/);
 });
-const issue=(patch={})=>({number:1,title:"Portal incident",body:"Status: Investigating",state:"open",created_at:iso(base),updated_at:iso(base),closed_at:null,labels:[{name:"status"}],comments:1,...patch});
+const issue=(patch={})=>({number:1,title:"Portal incident",body:"Status: Investigating",state:"open",created_at:iso(base),updated_at:iso(base),closed_at:null,user:{id:7,login:"maintainer",type:"User"},author_association:"MEMBER",labels:[{name:"status"}],comments:0,...patch});
 test("human edits, phases and closure survive public projection without arbitrary fields",()=>{
  const hostile='<img src=x onerror="alert(1)">';let i=publicIssue(issue({body:hostile,private:"drop"}));assert.equal(i.body,hostile);assert.equal(i.private,undefined);
- assert.equal(incidentPhase(i,[{body:"Status: Monitoring"}]),"Monitoring");assert.equal(incidentPhase(publicIssue(issue({labels:[{name:"status"},{name:"identified"}]}))),"Identified");
+ assert.equal(incidentPhase(i,[publicComment({id:1,body:"Status: Monitoring",created_at:iso(base+300000),updated_at:iso(base+300000),user:{id:7,login:"maintainer",type:"User"},author_association:"MEMBER"})]),"Monitoring");assert.equal(incidentPhase(publicIssue(issue({labels:[{name:"status"},{name:"identified"}]}))),"Identified");
  assert.equal(incidentPhase(publicIssue(issue({state:"closed",closed_at:iso(base+600000)}))),"Resolved");
  assert.throws(()=>publicIssue(issue({labels:[]})));assert.throws(()=>publicComment({id:1,body:"x"}));
 });
