@@ -73,8 +73,13 @@ build; the build publishes those hashes in `monitoring.json`, and the page only
 marks data fresh when the static histories match the same Worker publication.
 The home page and every open service-detail page poll the coherent status snapshot every minute;
 the external publisher is intended to publish a new snapshot every five minutes. Detail charts use
-an explicit selected-window time domain, show full UTC date/time labels, and leave unsampled gaps
-empty rather than implying historical checks. Detail charts retain all available recorded Git publications within the last 365 days, not just the recent 28 checks or 96 samples. The history starts when monitoring records began; selecting a year does not invent a year of measurements. Historical latency pairs each value with the same summary row’s oldest contributing probe timestamp. The page shows unknown availability after twenty
+an explicit selected-window time domain and leave unsampled gaps
+empty rather than implying historical checks. Axis labels use Today/Yesterday plus time,
+or a short date for older samples, in `America/Vancouver` regardless of the visitor’s timezone.
+Hover/focus details retain the full date and seconds. Latency colours use only exact timestamp
+matches to recorded availability; unmatched samples stay neutral. Graphs and card borders
+follow status in both themes, including when the theme changes on an open page.
+Detail charts retain all available recorded Git publications within the last 365 days, not just the recent 28 checks or 96 samples. The history starts when monitoring records began; selecting a year does not invent a year of measurements. Historical latency pairs each value with the same summary row’s oldest contributing probe timestamp. The page shows unknown availability after twenty
 minutes without matching, validated data. Incident comments are escaped text. The public page never
 accepts GitHub credentials. Each live-status card shows a status badge and compact availability history bar linked to its full history; the navigation toggle switches between light
 and black dark themes. The locked site build also runs when monitoring history

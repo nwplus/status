@@ -11,6 +11,60 @@ const head = execFileSync("git", ["-C", site, "rev-parse", "HEAD"], { encoding: 
 if (head !== siteCommit) throw new Error(`Unexpected Upptime site source: ${head}`);
 const rootConfig = JSON.parse(await readFile(join(root, ".upptimerc.yml"), "utf8"));
 const orderedSites = [...rootConfig.sites].sort((left, right) => left.slug.localeCompare(right.slug));
+const STATUS_TIME_SOURCE = String.raw`export const STATUS_TIME_ZONE = "America/Vancouver";
+
+const preciseFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: STATUS_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+const shortDateFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: STATUS_TIME_ZONE,
+  month: "short",
+  day: "numeric",
+});
+
+function asTime(value) {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "number") return value;
+  return Date.parse(value || "");
+}
+
+function zonedParts(value) {
+  const time = asTime(value);
+  if (!Number.isFinite(time)) return null;
+  return Object.fromEntries(preciseFormatter.formatToParts(new Date(time))
+    .filter(({ type }) => type !== "literal")
+    .map(({ type, value: part }) => [type, part]));
+}
+
+function clock(parts, includeSeconds) {
+  return parts.hour + ":" + parts.minute + (includeSeconds ? ":" + parts.second : "");
+}
+
+function civilDay(parts) {
+  return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)) / 86400000;
+}
+
+export function detailedTimestampLabel(value) {
+  const parts = zonedParts(value);
+  return parts ? parts.year + "-" + parts.month + "-" + parts.day + " " + clock(parts, true) + " PT" : "Unknown";
+}
+
+export function compactTimestampLabel(value, now = Date.now()) {
+  const parts = zonedParts(value);
+  const current = zonedParts(now);
+  if (!parts || !current) return "Unknown";
+  const dayDifference = civilDay(current) - civilDay(parts);
+  if (dayDifference === 0) return "Today " + clock(parts, false) + " PT";
+  if (dayDifference === 1) return "Yesterday " + clock(parts, false) + " PT";
+  return shortDateFormatter.format(new Date(asTime(value))) + " " + clock(parts, false) + " PT";
+}`;
 
 function statusFromMessage(message) {
   const normalized = message.toLowerCase();
@@ -175,17 +229,18 @@ for (const file of ["LiveStatus.svelte", "Summary.svelte"]) {
   await writeFile(path, source.replaceAll("/master/", "/main/"));
 }
 await copyFile(join(root, "scripts/monitor-data.mjs"), join(site, "src/utils/monitor-data.mjs"));
+await writeFile(join(site, "src/utils/status-time.mjs"), STATUS_TIME_SOURCE);
 await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<script>
   import Loading from "../components/Loading.svelte";
   import { onMount } from "svelte";
   import config from "../data/config.json";
+  import { compactTimestampLabel, detailedTimestampLabel, STATUS_TIME_ZONE } from "../utils/status-time.mjs";
 
   export let slug;
   let loading = true;
   export let statsWindow = "Day";
   export let chartData = null;
   $: allChecks = chartData?.availability?.[slug] || [];
-  const timestampLabel = (time) => new Date(time).toISOString().slice(0, 19).replace("T", " ") + " UTC";
   $: windowEnd = chartData && Date.now();
   $: windowStart = windowEnd - ({ Day: 1, Week: 7, Month: 30, Year: 365 }[statsWindow] || 1) * 86400000;
   $: checks = allChecks.filter((row) => Date.parse(row.checkedAt) >= windowStart && Date.parse(row.checkedAt) <= windowEnd);
@@ -195,7 +250,7 @@ await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<scrip
   function checkLabel(check, index) {
     const parsed = Date.parse(check.checkedAt || "");
     const checkedAt = Number.isFinite(parsed)
-      ? new Date(parsed).toISOString().slice(0, 19).replace("T", " ") + " UTC"
+      ? detailedTimestampLabel(parsed)
       : "check " + (index + 1);
     return checkedAt + ": " + check.status;
   }
@@ -245,7 +300,7 @@ await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<scrip
   }
 </style>
 
-<section class="uptime-history" data-window-start={new Date(windowStart).toISOString()} data-window-end={new Date(windowEnd).toISOString()}>
+<section class="uptime-history" data-time-zone={STATUS_TIME_ZONE} data-window-start={new Date(windowStart).toISOString()} data-window-end={new Date(windowEnd).toISOString()}>
   {#if !chartData}
     <Loading />
   {:else if checks.length}
@@ -257,7 +312,7 @@ await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<scrip
           <button type="button" class={"availability-segment " + check.status} style={"left:" + Math.max(0.2, Math.min(99.8, (Date.parse(check.checkedAt) - windowStart) / (windowEnd - windowStart) * 100)) + "%"} title={checkLabel(check, index)} aria-label={checkLabel(check, index)} on:mouseenter={() => activeCheck = checkLabel(check, index)} on:focus={() => activeCheck = checkLabel(check, index)} on:click={() => activeCheck = checkLabel(check, index)}></button>
         {/each}
       </span>
-      <span class="availability-scale" aria-hidden="true"><span>{timestampLabel(windowStart)}</span><span>{timestampLabel(windowEnd)}</span></span>
+      <span class="availability-scale" aria-hidden="true"><span>{compactTimestampLabel(windowStart)}</span><span>{compactTimestampLabel(windowEnd)}</span></span>
       <p class="check-detail">{activeCheck || ("Recorded coverage: " + checkLabel(checks[0], 0) + " to " + checkLabel(checks[checks.length - 1], checks.length - 1))}</p>
     </div>
   {:else}
@@ -266,7 +321,7 @@ await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<scrip
 </section>
 `);
 await replaceOnce("src/components/LiveStatus.svelte", '  import { createOctokit, handleError } from "../utils/createOctokit";', "");
-await replaceOnce("src/components/LiveStatus.svelte", '  let loading = true;', '  let loading = true;\n  let monitorFresh = false;\n  let monitorAvailable = false;\n  import { loadStatus } from "../utils/monitor-data.mjs";');
+await replaceOnce("src/components/LiveStatus.svelte", '  let loading = true;', '  let loading = true;\n  let monitorFresh = false;\n  let monitorAvailable = false;\n  import { loadStatus } from "../utils/monitor-data.mjs";\n  import { compactTimestampLabel, detailedTimestampLabel, STATUS_TIME_ZONE } from "../utils/status-time.mjs";');
 await replaceOnce("src/components/LiveStatus.svelte", `  const octokit = createOctokit();
   const owner = config.owner;
   const repo = config.repo;
@@ -324,7 +379,7 @@ await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  le
     const timeline = checks.map((check, index) => {
       const parsed = Date.parse(check.checkedAt || "");
       const label = Number.isFinite(parsed)
-        ? new Date(parsed).toISOString().slice(0, 16).replace("T", " ") + " UTC"
+        ? detailedTimestampLabel(parsed)
         : "check " + (index + 1);
       return label + ": " + check.status;
     }).join(", ");
@@ -387,13 +442,13 @@ await replaceOnce("src/components/LiveStatus.svelte", `    {/each}
   {/if}
 </section>`);
 await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `                {#if availabilityHistory[site.slug] && availabilityHistory[site.slug].length}
-          <a class="availability-link" href={\`\${config.path}/history/\${site.slug}\`} aria-label={availabilityLabel(site, availabilityHistory[site.slug])}>
+          <a class="availability-link" data-time-zone={STATUS_TIME_ZONE} href={\`\${config.path}/history/\${site.slug}\`} aria-label={availabilityLabel(site, availabilityHistory[site.slug])}>
             <span class="availability-bar" aria-hidden="true">
               {#each availabilityHistory[site.slug] as check}
-                <span class={\`availability-segment \${check.status}\`} title={new Date(check.checkedAt).toISOString() + ": " + check.status}></span>
+                <span class={\`availability-segment \${check.status}\`} title={detailedTimestampLabel(check.checkedAt) + ": " + check.status}></span>
               {/each}
             </span>
-            <span class="availability-scale" aria-hidden="true"><span>{new Date(availabilityHistory[site.slug][0].checkedAt).toISOString().slice(0, 19).replace("T", " ")} UTC</span><span>{new Date(availabilityHistory[site.slug][availabilityHistory[site.slug].length - 1].checkedAt).toISOString().slice(0, 19).replace("T", " ")} UTC</span></span>
+            <span class="availability-scale" aria-hidden="true"><span>{compactTimestampLabel(availabilityHistory[site.slug][0].checkedAt)}</span><span>{compactTimestampLabel(availabilityHistory[site.slug][availabilityHistory[site.slug].length - 1].checkedAt)}</span></span>
           </a>
         {/if}
         <a class="history-link" href={\`\${config.path}/history/\${site.slug}\`}>
@@ -618,11 +673,14 @@ await writeFile(summaryPath, periodSummary);
 await writeFile(join(site, "src/components/Graph.svelte"), `<script>
   import config from "../data/config.json";
   import Line from "svelte-chartjs/src/Line.svelte";
+  import { onMount } from "svelte";
+  import { compactTimestampLabel, detailedTimestampLabel, STATUS_TIME_ZONE } from "../utils/status-time.mjs";
   export let slug;
   export let chartData = null;
   let width = 800;
   export let statsWindow = "Day";
   const periodMilliseconds = { Day: 1, Week: 7, Month: 30, Year: 365 };
+  const fallbackColors = { up: "#20bf6b", degraded: "#f7b731", down: "#eb3b5a", unknown: "#71717a" };
   const periodBounds = (period, publication) => {
     const max = Date.now();
     return { min: max - (periodMilliseconds[period] || 1) * 86400000, max };
@@ -631,25 +689,46 @@ await writeFile(join(site, "src/components/Graph.svelte"), `<script>
     const time = Date.parse(row.checkedAt);
     return time >= bounds.min && time <= bounds.max;
   });
-  const timestampLabel = (time) => new Date(time).toISOString().slice(0, 16).replace("T", " ") + " UTC";
-  const dateLabel = (point) => timestampLabel(Date.parse(point.checkedAt));
+  const cssColor = (name, fallback) => {
+    if (typeof document === "undefined") return fallback;
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+  };
+  const statusColors = () => ({
+    up: cssColor("--graph-up-color", fallbackColors.up),
+    degraded: cssColor("--graph-degraded-color", fallbackColors.degraded),
+    down: cssColor("--graph-down-color", fallbackColors.down),
+    unknown: cssColor("--graph-unknown-color", fallbackColors.unknown),
+  });
   $: bounds = periodBounds(statsWindow, chartData);
   $: points = withinPeriod(chartData?.latency?.[slug] || [], bounds);
+  $: availabilityByTime = new Map((chartData?.availability?.[slug] || []).map((point) => [point.checkedAt, point.status]));
+  // Latency has no independent status. Only an exact timestamp match supplies its colour;
+  // unmatched samples remain neutral rather than being inferred from milliseconds.
+  $: pointStatuses = points.map((point) => availabilityByTime.get(point.checkedAt) || "unknown");
+  let colors = fallbackColors;
+  onMount(() => {
+    const refreshColors = () => colors = statusColors();
+    refreshColors();
+    const observer = new MutationObserver(refreshColors);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
+  });
+  $: pointColors = pointStatuses.map((status) => colors[status] || colors.unknown);
   // Include the publication points and moving domain in the key so an open detail page
   // replaces the Chart.js instance when the minute poll observes a new snapshot.
-  $: chartKey = slug + statsWindow + bounds.min + bounds.max + points.map((point) => point.checkedAt + ":" + point.ms).join("|");
+  $: chartKey = slug + statsWindow + bounds.min + bounds.max + Object.values(colors).join(":") + points.map((point, index) => point.checkedAt + ":" + point.ms + ":" + pointStatuses[index]).join("|");
 </script>
-<section bind:clientWidth={width} data-window-start={new Date(bounds.min).toISOString()} data-window-end={new Date(bounds.max).toISOString()}>
-  <h2>{config.i18n.statusRecentResponseTimes || "Recent response times (UTC)"}</h2>
+<section bind:clientWidth={width} data-time-zone={STATUS_TIME_ZONE} data-point-statuses={pointStatuses.join(",")} data-point-colors={pointColors.join(",")} data-window-start={new Date(bounds.min).toISOString()} data-window-end={new Date(bounds.max).toISOString()}>
+  <h2>{config.i18n.statusRecentResponseTimes || "Recent response times"}</h2>
   {#if points.length}
-    <p class="graph-coverage">{points.length} recorded samples · selected window: {timestampLabel(bounds.min)} to {timestampLabel(bounds.max)} · coverage: {dateLabel(points[0])} to {dateLabel(points[points.length - 1])}</p>
+    <p class="graph-coverage">{points.length} recorded samples · selected window: {detailedTimestampLabel(bounds.min)} to {detailedTimestampLabel(bounds.max)} · coverage: {detailedTimestampLabel(points[0].checkedAt)} to {detailedTimestampLabel(points[points.length - 1].checkedAt)}</p>
     {#key chartKey}
-      <Line {width} height={320} data={{labels: points.map(dateLabel), datasets: [{label: config.i18n.responseTimeMs, data: points.map((point) => ({x: Date.parse(point.checkedAt), y: point.ms})), borderColor: config.graphBorderColor || "#1abc9c", backgroundColor: config.graphBackgroundColor || "#89e0cf", fill: false, tension: 0, spanGaps: false, pointRadius: 2, pointHoverRadius: 4}]}} options={{responsive: true, scales: {x: {type: "linear", min: bounds.min, max: bounds.max, ticks: {maxTicksLimit: 8, callback: (value) => timestampLabel(value)}}}}} />
+      <Line {width} height={320} data={{labels: points.map((point) => compactTimestampLabel(point.checkedAt)), datasets: [{label: config.i18n.responseTimeMs, data: points.map((point) => ({x: Date.parse(point.checkedAt), y: point.ms})), borderColor: colors.unknown, pointBackgroundColor: pointColors, pointBorderColor: pointColors, fill: false, tension: 0, spanGaps: false, pointRadius: 3, pointHoverRadius: 5, segment: {borderColor: (context) => pointColors[context.p0DataIndex] || colors.unknown}}]}} options={{responsive: true, scales: {x: {type: "linear", min: bounds.min, max: bounds.max, ticks: {maxTicksLimit: 8, callback: (value) => compactTimestampLabel(value)}}}, plugins: {tooltip: {callbacks: {title: (items) => items.length ? detailedTimestampLabel(items[0].parsed.x) : "", label: (context) => "Response time: " + context.parsed.y + "ms · " + (pointStatuses[context.dataIndex] || "unknown")}}}}} />
     {/key}
   {:else if !chartData}
     <p>{config.i18n.statusResponseLoading || "Loading response times…"}</p>
   {:else}
-    <p class="graph-coverage" data-window-start={new Date(bounds.min).toISOString()} data-window-end={new Date(bounds.max).toISOString()}>{(config.i18n.statusResponseEmpty || "No timestamped response measurements available.")} Selected window: {timestampLabel(bounds.min)} to {timestampLabel(bounds.max)}.</p>
+    <p class="graph-coverage" data-window-start={new Date(bounds.min).toISOString()} data-window-end={new Date(bounds.max).toISOString()}>{(config.i18n.statusResponseEmpty || "No timestamped response measurements available.")} Selected window: {detailedTimestampLabel(bounds.min)} to {detailedTimestampLabel(bounds.max)}.</p>
   {/if}
 </section>
 `);
@@ -665,6 +744,24 @@ await mkdir(join(root, ".build"), { recursive: true });
 await copyFile(join(root, ".upptimerc.yml"), join(root, ".build/.upptimerc.yml"));
 await cp(join(root, "assets"), join(site, "assets"), { recursive: true });
 await cp(join(root, "assets"), join(site, "static"), { recursive: true });
+await replaceOnce("static/global.css", `article.up {
+  border-left: 0.2rem solid;
+}`, `article.up {
+  border-left: 0.2rem solid;
+}
+article.unknown {
+  border-left: 0.2rem solid;
+}`);
+await replaceOnce("static/global.css", `article.up {
+  border-left-color: var(--up-border-left-color) !important;
+  color: var(--up-color-color);
+}`, `article.up {
+  border-left-color: var(--up-border-left-color) !important;
+  color: var(--up-color-color);
+}
+article.unknown {
+  border-left-color: var(--unknown-border-left-color) !important;
+}`);
 await writeFile(join(site, "static/status-history.json"), JSON.stringify(availabilityHistory));
 await writeFile(join(site, "static/response-times.json"), JSON.stringify(responseHistory));
 await writeFile(join(site, "static/monitoring.json"), JSON.stringify(monitoringManifest));

@@ -60,6 +60,9 @@ let missingSummary = false;
 let useExportedSnapshot = false;
 let periodFixture = false;
 let detailPublication = false;
+let timeBoundaryFixture = false;
+let graphStatusFixture = false;
+let cardStatusFixture = "up";
 const artifactLatency = JSON.parse(await readFile(join(dir, "dated-response-times.json"), "utf8"));
 let historyFixture = "valid";
 let commitsRequests = 0;
@@ -69,7 +72,7 @@ const hostileComment = '<img src=x onerror="window.statusPageXss=true">[click](j
 let page;
 try {
   // Browser routing cannot intercept service-worker fetches to the mocked Pages host.
-  const context = await browser.newContext({ serviceWorkers: "block" });
+  const context = await browser.newContext({ serviceWorkers: "block", timezoneId: "America/New_York" });
   await context.route(`${publicSite}/**`, async (route) => {
     const target = new URL(route.request().url());
     if (target.pathname.endsWith("/status-history.json") && historyFixture !== "valid") {
@@ -82,7 +85,7 @@ try {
     }
     if (target.pathname.endsWith("/status-snapshot.json") && !useExportedSnapshot) {
       if (missingSummary) { await route.fulfill({status: 404}); return; }
-      const allSummary = config.sites.map((site) => ({ ...site, icon: `${origin}${prefix}/nwplus-logo.svg`, status: "up", uptime: "100%", uptimeDay: "100%", uptimeWeek: "98%", uptimeMonth: "97%", time: 120, timeDay: 120, timeWeek: 145, timeMonth: 180 }));
+      const allSummary = config.sites.map((site) => ({ ...site, icon: `${origin}${prefix}/nwplus-logo.svg`, status: cardStatusFixture, uptime: "100%", uptimeDay: "100%", uptimeWeek: "98%", uptimeMonth: "97%", time: 120, timeDay: 120, timeWeek: 145, timeMonth: 180 }));
       const summary = allSummary;
       const raw = JSON.stringify(summary);
       const checkedAt = new Date(fresh ? fixtureNow : publishedAt).toISOString();
@@ -101,12 +104,12 @@ try {
         })),
       };
       const { checkedAt: _checkedAt, sites: _sites, ...manifest } = heartbeat;
-      const periodDays = detailPublication ? [0.25, 0] : [400, 45, 12, 3, 0.25];
-      const periodBase = detailPublication ? fixtureNow : publishedAt;
+      const periodDays = detailPublication ? [0.25, 0] : graphStatusFixture ? [0.75, 0.5, 0.25, 0] : timeBoundaryFixture ? [1.25, 0] : [400, 45, 12, 3, 0.25];
+      const periodBase = detailPublication ? fixtureNow : timeBoundaryFixture || graphStatusFixture ? fixtureNow : publishedAt;
       const times = periodDays.map((days) => new Date(periodBase - days * 86400000).toISOString());
       const chartRows = (make) => Object.fromEntries(config.sites.map(({slug}) => [slug, times.map(make)]));
       const datedResponseTimes = periodFixture ? chartRows((checkedAt, index) => ({checkedAt, ms: 125 + (detailPublication ? index * 40 : 0)})) : artifactLatency;
-      const availability = periodFixture ? chartRows((checkedAt) => ({checkedAt, status: "up"})) : statusHistory;
+      const availability = periodFixture ? chartRows((checkedAt, index) => ({checkedAt, status: graphStatusFixture ? ["up", "degraded", "down", "unknown"][index] : "up"})) : statusHistory;
       const availabilityHistoryText = JSON.stringify(availability);
       heartbeat.availabilityHistorySha256 = manifest.availabilityHistorySha256 = createHash("sha256").update(availabilityHistoryText).digest("hex");
       manifest.datedResponseTimesSha256 = createHash("sha256").update(JSON.stringify(datedResponseTimes)).digest("hex");
@@ -120,10 +123,22 @@ try {
   });
   await context.addInitScript(() => {
     window.chartTickLabels = new Set();
+    window.chartStrokeStyles = new Set();
+    window.chartFillStyles = new Set();
     const draw = CanvasRenderingContext2D.prototype.fillText;
+    const stroke = CanvasRenderingContext2D.prototype.stroke;
+    const fill = CanvasRenderingContext2D.prototype.fill;
     CanvasRenderingContext2D.prototype.fillText = function(text, ...args) {
-      if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/.test(text)) window.chartTickLabels.add(text);
+      if (String(text).includes("PT")) window.chartTickLabels.add(String(text));
       return draw.call(this, text, ...args);
+    };
+    CanvasRenderingContext2D.prototype.stroke = function(...args) {
+      window.chartStrokeStyles.add(String(this.strokeStyle));
+      return stroke.apply(this, args);
+    };
+    CanvasRenderingContext2D.prototype.fill = function(...args) {
+      window.chartFillStyles.add(String(this.fillStyle));
+      return fill.apply(this, args);
     };
   });
   page = await context.newPage();
@@ -166,10 +181,25 @@ try {
     assert.equal(await card.locator(".availability-segment.up").count(), statusHistory[site.slug].filter((check) => check.status === "up").length);
     assert.equal(await card.evaluate((element) => getComputedStyle(element).borderLeftColor), "rgb(32, 191, 107)");
   }
-  assert.match(await page.locator(".availability-link").first().getAttribute("aria-label"), /UTC/);
+  assert.match(await page.locator(".availability-link").first().getAttribute("aria-label"), /PT/);
   assert.equal(await page.locator(".sparkline").count(), 0);
   assert.equal(await page.locator(".status-badge").first().evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(22, 101, 52)");
   assert.equal(await page.locator(".availability-segment.up").first().evaluate((element) => getComputedStyle(element).backgroundColor), "rgb(21, 128, 61)");
+  const readBorderColors = () => page.evaluate(() => {
+    const host = document.createElement("div");
+    host.style.position = "absolute";
+    host.style.left = "-10000px";
+    document.body.append(host);
+    const colors = Object.fromEntries(["up", "degraded", "down", "unknown"].map((status) => {
+      const card = document.createElement("article");
+      card.className = status + " graph";
+      host.append(card);
+      return [status, getComputedStyle(card).borderLeftColor];
+    }));
+    host.remove();
+    return colors;
+  });
+  assert.deepEqual(await readBorderColors(), {up: "rgb(32, 191, 107)", degraded: "rgb(247, 183, 49)", down: "rgb(235, 59, 90)", unknown: "rgb(113, 113, 122)"});
   await page.locator(".availability-link").first().focus();
   assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("availability-link")), true);
   assert.equal(commitsRequests, 0);
@@ -187,6 +217,7 @@ try {
   assert.notEqual(darkBackground, lightBackground);
   assert.equal(darkBackground, "rgb(0, 0, 0)");
   assert.equal(await page.locator(".availability-segment.up").first().evaluate((element) => getComputedStyle(element).backgroundColor), "rgb(43, 213, 118)");
+  assert.deepEqual(await readBorderColors(), {up: "rgb(32, 191, 107)", degraded: "rgb(247, 183, 49)", down: "rgb(235, 59, 90)", unknown: "rgb(161, 161, 170)"});
   await page.setViewportSize({ width: 390, height: 900 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.equal(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor), "rgb(0, 0, 0)");
@@ -210,8 +241,8 @@ try {
   await page.locator("canvas").waitFor();
   assert.equal(await page.locator("canvas").count(), 1);
   await page.waitForFunction(() => window.chartTickLabels.size >= 2);
-  await page.getByRole("heading", { name: "Recent response times (UTC)" }).waitFor();
-  assert.match(await page.getByText(/recorded samples/).textContent(), /\d{4}-\d{2}-\d{2} \d{2}:\d{2}.*UTC/);
+  await page.getByRole("heading", { name: "Recent response times" }).waitFor();
+  assert.match(await page.getByText(/recorded samples/).textContent(), /PT/);
   const period = page.getByLabel("Statistics period");
   const stats = page.locator("label").filter({ has: period }).locator("xpath=following-sibling::dl[1]").locator("dd");
   for (const [window, uptime, latency] of [["Day", "100%", "120ms"], ["Week", "98%", "145ms"], ["Month", "97%", "180ms"], ["Year", "Unknown", "Unknown"]]) {
@@ -301,14 +332,14 @@ try {
     await page.goto(`${origin}${prefix}/history/${slug}`);
     await page.evaluate(() => window.chartTickLabels.clear());
     await page.waitForFunction(() => window.chartTickLabels.size >= 2);
-    const graph = page.locator("section").filter({ hasText: "Recent response times (UTC)" });
+    const graph = page.locator("section").filter({ hasText: "Recent response times" });
     for (const [window, days, count] of [["Day", 1, 1], ["Week", 7, 2], ["Month", 30, 3], ["Year", 365, 4], ["Day", 1, 1]]) {
       await page.getByLabel("Statistics period").selectOption(window);
       await page.getByText(`${count} recorded checks in the selected period.`, {exact: false}).waitFor();
       await page.getByText(`${count} recorded samples ·`, {exact: false}).waitFor();
       assert.equal(await page.locator(".uptime-history .availability-segment").count(), count);
-      assert.match(await page.locator(".uptime-history .availability-segment").first().getAttribute("title"), /UTC: up$/);
-      assert.ok((await page.locator(".uptime-history .availability-scale span").allTextContents()).every((label) => label.endsWith(" UTC")));
+      assert.match(await page.locator(".uptime-history .availability-segment").first().getAttribute("title"), /PT: up$/);
+      assert.ok((await page.locator(".uptime-history .availability-scale span").allTextContents()).every((label) => label.endsWith(" PT")));
       const start = Date.parse(await graph.getAttribute("data-window-start"));
       const end = Date.parse(await graph.getAttribute("data-window-end"));
       assert.equal(end - start, days * 86400000);
@@ -317,8 +348,8 @@ try {
       const lastCheck = availability.locator(".availability-segment").last();
       assert.ok(parseFloat(await lastCheck.evaluate((element) => element.style.left)) > 70);
       await lastCheck.focus();
-      assert.match(await availability.locator(".check-detail").textContent(), /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC: up/);
-      assert.match(await graph.locator(".graph-coverage").textContent(), /selected window: \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
+      assert.match(await availability.locator(".check-detail").textContent(), /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} PT: up/);
+      assert.match(await graph.locator(".graph-coverage").textContent(), /selected window: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} PT/);
     }
     const previousWindowEnd = Date.parse(await graph.getAttribute("data-window-end"));
     detailPublication = true;
@@ -330,9 +361,103 @@ try {
     assert.equal(await page.locator(".uptime-history .availability-segment").count(), 2);
     assert.ok(Date.parse(await graph.getAttribute("data-window-end")) > previousWindowEnd);
     assert.ok(Date.parse(await graph.getAttribute("data-window-end")) >= fixtureNow);
-    assert.match(await graph.locator(".graph-coverage").textContent(), /coverage: .*UTC to .*UTC/);
+    assert.match(await graph.locator(".graph-coverage").textContent(), /coverage: .*PT to .*PT/);
     detailPublication = false;
   }
+  graphStatusFixture = true;
+  timeBoundaryFixture = false;
+  fixtureNow = publishedAt;
+  await page.clock.setFixedTime(new Date(fixtureNow));
+  await page.goto(`${origin}${prefix}/history/${config.sites[0].slug}`);
+  await page.reload();
+  await page.getByText("4 recorded samples ·", {exact: false}).waitFor();
+  const statusGraph = page.locator("section").filter({ hasText: "Recent response times" });
+  assert.equal(await statusGraph.getAttribute("data-point-statuses"), "up,degraded,down,unknown");
+  assert.equal(await statusGraph.getAttribute("data-point-colors"), "#20bf6b,#f7b731,#eb3b5a,#71717a");
+  await page.evaluate(() => { window.chartFillStyles.clear(); window.chartStrokeStyles.clear(); });
+  await page.getByRole("button", { name: "Dark theme" }).click();
+  await page.waitForFunction(() => document.querySelector('[data-point-colors]')?.dataset.pointColors === "#20bf6b,#f7b731,#eb3b5a,#a1a1aa");
+  await page.waitForFunction(() => window.chartFillStyles.has("#a1a1aa"));
+  assert.ok(await page.evaluate(() => window.chartStrokeStyles.has("#eb3b5a")));
+  await page.evaluate(() => window.chartFillStyles.clear());
+  await page.getByRole("button", { name: "Dark theme" }).click();
+  await page.waitForFunction(() => document.querySelector('[data-point-colors]')?.dataset.pointColors === "#20bf6b,#f7b731,#eb3b5a,#71717a");
+  await page.waitForFunction(() => window.chartFillStyles.has("#71717a"));
+  assert.doesNotMatch(await statusGraph.textContent(), /UTC/);
+  assert.match(await statusGraph.textContent(), /PT/);
+
+  graphStatusFixture = false;
+  await page.goto(`${origin}${prefix}/`);
+  for (const [status, lightColor, darkColor] of [
+    ["degraded", "rgb(247, 183, 49)", "rgb(247, 183, 49)"],
+    ["down", "rgb(235, 59, 90)", "rgb(235, 59, 90)"],
+    ["unknown", "rgb(113, 113, 122)", "rgb(161, 161, 170)"],
+    ["up", "rgb(32, 191, 107)", "rgb(32, 191, 107)"],
+  ]) {
+    cardStatusFixture = status;
+    await page.reload();
+    await page.locator(".live-status article." + status).first().waitFor();
+    assert.equal(await page.locator(".live-status article." + status).count(), config.sites.length);
+    assert.deepEqual(await page.locator(".live-status .status-badge").allTextContents(), config.sites.map(() => status));
+    const cardColors = () => page.locator(".live-status article").evaluateAll((cards) => cards.map((card) => getComputedStyle(card).borderLeftColor));
+    assert.deepEqual(await cardColors(), config.sites.map(() => lightColor));
+    await page.getByRole("button", { name: "Dark theme" }).click();
+    assert.deepEqual(await cardColors(), config.sites.map(() => darkColor));
+    await page.getByRole("button", { name: "Dark theme" }).click();
+  }
+  timeBoundaryFixture = true;
+  periodFixture = true;
+  fixtureNow = Date.parse("2026-12-08T00:30:00Z");
+  await page.clock.setFixedTime(new Date(fixtureNow));
+  await page.goto(`${origin}${prefix}/`);
+  await page.reload();
+  await page.getByText("Monitoring checks completed recently.").waitFor();
+  const boundaryLabels = await page.locator(".availability-scale").first().locator("span").allTextContents();
+  assert.deepEqual(boundaryLabels, ["Yesterday 11:30 PT", "Today 17:30 PT"]);
+  assert.doesNotMatch(boundaryLabels.join(" "), /UTC/);
+
+  const context2 = await browser.newContext({ serviceWorkers: "block", timezoneId: "Asia/Tokyo" });
+  await context2.route(`${publicSite}/**`, async (route) => {
+    const target = new URL(route.request().url());
+    if (target.pathname.endsWith("/status-snapshot.json")) {
+      const base = JSON.parse(await readFile(join(dir, "status-snapshot.json"), "utf8"));
+      const checkedAt = new Date(fixtureNow).toISOString();
+      const times = [new Date(fixtureNow - 1.25 * 86400000).toISOString(), new Date(fixtureNow).toISOString()];
+      const datedResponseTimes = Object.fromEntries(config.sites.map(({slug}) => [slug, times.map((point, index) => ({checkedAt: point, ms: 125 + index}))]));
+      const availability = Object.fromEntries(config.sites.map(({slug}) => [slug, times.map((point) => ({checkedAt: point, status: "up"}))]));
+      const availabilityHistoryText = JSON.stringify(availability);
+      const manifest = {...base.manifest,
+        availabilityHistorySha256: createHash("sha256").update(availabilityHistoryText).digest("hex"),
+        datedResponseTimesSha256: createHash("sha256").update(JSON.stringify(datedResponseTimes)).digest("hex"),
+        datedAvailabilitySha256: createHash("sha256").update(JSON.stringify(availability)).digest("hex")};
+      const heartbeat = {...base.heartbeat, checkedAt,
+        availabilityHistorySha256: manifest.availabilityHistorySha256,
+        sites: base.heartbeat.sites.map((site) => ({...site, checkedAt}))};
+      await route.fulfill({json: {...base, heartbeat, manifest, datedResponseTimes, datedAvailability: availability, availabilityHistoryText}});
+      return;
+    }
+    const response = await fetch(`${origin}${target.pathname}${target.search}`);
+    await route.fulfill({ status: response.status, contentType: response.headers.get("content-type"), body: Buffer.from(await response.arrayBuffer()) });
+  });
+  const page2 = await context2.newPage();
+  await page2.clock.install({ time: new Date(fixtureNow) });
+  await page2.goto(`${origin}${prefix}/`);
+  await page2.getByText("Monitoring checks completed recently.").waitFor();
+  const boundaryLabels2 = await page2.locator(".availability-scale").first().locator("span").allTextContents();
+  assert.deepEqual(boundaryLabels2, boundaryLabels);
+  for (const [now, expected] of [
+    ["2026-12-08T06:30:00Z", ["Yesterday 17:30 PT", "Today 23:30 PT"]],
+    ["2026-12-08T07:30:00Z", ["Dec 6 18:30 PT", "Today 00:30 PT"]],
+  ]) {
+    fixtureNow = Date.parse(now);
+    for (const tab of [page, page2]) {
+      await tab.clock.setFixedTime(new Date(fixtureNow));
+      await tab.reload();
+      await tab.getByText("Monitoring checks completed recently.").waitFor();
+      assert.deepEqual(await tab.locator(".availability-scale").first().locator("span").allTextContents(), expected);
+    }
+  }
+  await context2.close();
   assert.deepEqual(errors, []);
   console.log("Browser checks passed: healthy/stale data, escaped incident comments, credential-free rate limits, desktop and mobile.");
 } catch (error) {
