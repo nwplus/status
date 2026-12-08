@@ -89,7 +89,7 @@ Template provenance: `upptime/upptime@c1e8c45b3559ad332a16ecf1789e67bd811e9d3e` 
 
 ## Application error history
 
-Implemented locally, not published or activated. The detail page adds an
+Collection is not activated. The detail page supports an
 independently configured read-only 24h/7d history: server 5xx rate and request
 volume, separate 429 throttles, and a distinct untrusted browser reporting-interval count chart.
 Server rolling-window and browser resettable-interval definitions, actual coverage, warm-up/restart, stale values,
@@ -105,7 +105,8 @@ Run `node --test scripts/error-history.test.mjs scripts/error-data.test.mjs` aft
 preparing the locked source, then `node scripts/test-error-history.mjs` after
 export. Existing export validators and browser checks remain required. No new
 dependencies or workflow/configuration changes are part of this increment.
-Independent full-access pixel review and separate publication approval are pending.
+Desktop and mobile chart rendering has been checked in both themes.
+Enabling production history collection remains a separate operational step.
 
 ## Organization setup
 
