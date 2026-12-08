@@ -1,3 +1,4 @@
+import "./status-time.test.mjs";
 import "./error-history.test.mjs";
 import "./error-data.test.mjs";
 import test from "node:test";

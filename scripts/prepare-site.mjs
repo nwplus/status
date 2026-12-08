@@ -56,6 +56,20 @@ export function detailedTimestampLabel(value) {
   return parts ? parts.year + "-" + parts.month + "-" + parts.day + " " + clock(parts, true) + " PT" : "Unknown";
 }
 
+export function dateOnlyTimestampLabel(value) {
+  const time = asTime(value);
+  return Number.isFinite(time) ? shortDateFormatter.format(new Date(time)) : "Unknown";
+}
+
+export function relativeTimestampLabel(value, now = Date.now()) {
+  const elapsed = asTime(now) - asTime(value);
+  if (!Number.isFinite(elapsed) || elapsed < 0) return "Unknown";
+  if (elapsed < 60000) return "now";
+  if (elapsed < 3600000) return Math.floor(elapsed / 60000) + "m ago";
+  if (elapsed < 86400000) return Math.floor(elapsed / 3600000) + "h ago";
+  return Math.floor(elapsed / 86400000) + "d ago";
+}
+
 export function compactTimestampLabel(value, now = Date.now()) {
   const parts = zonedParts(value);
   const current = zonedParts(now);
@@ -344,7 +358,7 @@ await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<scrip
 </section>
 `);
 await replaceOnce("src/components/LiveStatus.svelte", '  import { createOctokit, handleError } from "../utils/createOctokit";', "");
-await replaceOnce("src/components/LiveStatus.svelte", '  let loading = true;', '  let loading = true;\n  let monitorFresh = false;\n  let monitorAvailable = false;\n  import { loadStatus } from "../utils/monitor-data.mjs";\n  import { compactTimestampLabel, detailedTimestampLabel, STATUS_TIME_ZONE } from "../utils/status-time.mjs";');
+await replaceOnce("src/components/LiveStatus.svelte", '  let loading = true;', '  let loading = true;\n  let monitorFresh = false;\n  let monitorAvailable = false;\n  import { loadStatus } from "../utils/monitor-data.mjs";\n  import { compactTimestampLabel, dateOnlyTimestampLabel, relativeTimestampLabel, detailedTimestampLabel, STATUS_TIME_ZONE } from "../utils/status-time.mjs";');
 await replaceOnce("src/components/LiveStatus.svelte", `  const octokit = createOctokit();
   const owner = config.owner;
   const repo = config.repo;
@@ -413,7 +427,7 @@ await replaceOnce("src/components/LiveStatus.svelte", '  let sites = [];', `  le
         : "check " + (index + 1);
       return label + ": " + check.status;
     }).join(", ");
-    return site.name + " availability history in the selected period, oldest to newest: " + timeline + ". " + summary + ". Blank time has no recorded checks. Open full history.";
+    return site.name + " availability history in the selected period, oldest to newest: " + timeline + ". " + summary + ". Blank time has no recorded checks. Overlapping marks show the most severe status. Open full history.";
   }
 
 `);
@@ -479,9 +493,9 @@ await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `     
                 <span class={\`availability-segment \${check.status}\`} style={"left:" + Math.max(0.2, Math.min(99.8, (Date.parse(check.checkedAt) - windowStart) / (windowEnd - windowStart) * 100)) + "%"} title={compactTimestampLabel(check.checkedAt) + ": " + check.status}></span>
               {/each}
             </span>
-            <span class="availability-scale" aria-hidden="true"><span>{compactTimestampLabel(windowStart)}</span><span>{compactTimestampLabel(windowEnd)}</span></span>
+            <span class="availability-scale" aria-hidden="true"><span>{dateOnlyTimestampLabel(windowStart)}</span><span title={"Latest check: " + detailedTimestampLabel(visibleHistory[site.slug][visibleHistory[site.slug].length - 1].checkedAt)}>{relativeTimestampLabel(visibleHistory[site.slug][visibleHistory[site.slug].length - 1].checkedAt, historyNow)}</span></span>
           </a>
-          <p class="history-coverage">{visibleHistory[site.slug].length} recorded checks · Coverage: {compactTimestampLabel(visibleHistory[site.slug][0].checkedAt)} to {compactTimestampLabel(visibleHistory[site.slug][visibleHistory[site.slug].length - 1].checkedAt)}. Blank time has no recorded checks. Overlapping marks show the most severe status.</p>
+          <p class="history-coverage">{visibleHistory[site.slug].length} checks · Blank time is unmeasured.</p>
         {:else}
           <p class="history-coverage" role="status">No recorded checks in the selected period.</p>
         {/if}

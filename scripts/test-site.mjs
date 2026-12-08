@@ -64,6 +64,7 @@ let periodFixture = false;
 let homeHistoryFixture = "";
 let detailPublication = false;
 let timeBoundaryFixture = false;
+let homeLatestLagMs = 0;
 let graphStatusFixture = false;
 let cardStatusFixture = "up";
 const artifactLatency = JSON.parse(await readFile(join(dir, "dated-response-times.json"), "utf8"));
@@ -107,7 +108,7 @@ try {
         })),
       };
       const { checkedAt: _checkedAt, sites: _sites, ...manifest } = heartbeat;
-      const periodDays = homeHistoryFixture === "mixed" ? [10 / 1440, 5 / 1440, 0] : homeHistoryFixture === "empty" ? [400] : homeHistoryFixture === "dense" ? [3, ...Array.from({length: 40}, (_, i) => i * 5 / 1440)].reverse() : detailPublication ? [0.25, 0] : graphStatusFixture ? [0.75, 0.5, 0.25, 0] : timeBoundaryFixture ? [1.25, 0] : [400, 45, 12, 3, 0.25];
+      const periodDays = homeHistoryFixture === "mixed" ? [10 / 1440, 5 / 1440, 0] : homeHistoryFixture === "empty" ? [400] : homeHistoryFixture === "dense" ? [3, ...Array.from({length: 40}, (_, i) => i * 5 / 1440)].reverse() : detailPublication ? [0.25, 0] : graphStatusFixture ? [0.75, 0.5, 0.25, 0] : timeBoundaryFixture ? [1.25, homeLatestLagMs / 86400000] : [400, 45, 12, 3, 0.25];
       const periodBase = detailPublication ? fixtureNow : timeBoundaryFixture || graphStatusFixture ? fixtureNow : publishedAt;
       const times = periodDays.map((days) => new Date(periodBase - days * 86400000).toISOString());
       const chartRows = (make) => Object.fromEntries(config.sites.map(({slug}) => [slug, times.map(make)]));
@@ -354,7 +355,7 @@ try {
       const last = chart.locator(".availability-segment").last();
       const expected = (days - 0.25) / days * 100;
       assert.ok(Math.abs(parseFloat(await last.evaluate((el) => el.style.left)) - Math.min(99.8, expected)) < 0.01);
-      assert.match(await card.locator(".history-coverage").textContent(), /Blank time has no recorded checks/);
+      assert.match(await card.locator(".history-coverage").textContent(), /Blank time is unmeasured/);
       assert.equal(await chart.locator(".availability-bar").evaluate((el) => getComputedStyle(el).position), "relative");
       assert.equal(await last.evaluate((el) => getComputedStyle(el).position), "absolute");
     }
@@ -395,7 +396,7 @@ try {
           return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === el;
         });
         assert.equal(downVisible, true, "A later healthy check must not cover an outage");
-        assert.match(await card.locator(".history-coverage").textContent(), /Overlapping marks show the most severe status/);
+        assert.match(await card.locator(".availability-link").getAttribute("aria-label"), /Overlapping marks show the most severe status/);
         assert.match(await card.locator(".availability-link").getAttribute("aria-label"), /1 up, 1 degraded, 1 down/);
       }
     }
@@ -490,12 +491,24 @@ try {
   await page.reload();
   await page.getByText("Monitoring checks completed recently.").waitFor();
   const boundaryLabels = await page.locator(".availability-scale").first().locator("span").allTextContents();
-  assert.deepEqual(boundaryLabels, ["Nov 30 17:30 PT", "Today 17:30 PT"]);
-  assert.match(await page.locator(".history-coverage").first().textContent(), /Coverage: Yesterday 11:30 PT to Today 17:30 PT/);
+  assert.deepEqual(boundaryLabels, ["Nov 30", "now"]);
+  assert.match(await page.locator(".history-coverage").first().textContent(), /^2 checks · Blank time is unmeasured\.$/);
   assert.match(await page.locator(".availability-link .availability-segment").first().getAttribute("title"), /^Yesterday/);
   assert.match(await page.locator(".availability-link").first().getAttribute("aria-label"), /2026-\d{2}-\d{2} \d{2}:\d{2}:\d{2} PT/);
   assert.doesNotMatch(boundaryLabels.join(" "), /UTC/);
 
+  homeLatestLagMs = 5 * 60000;
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector(".availability-scale span:last-child")?.textContent === "5m ago");
+  assert.match(await page.locator(".availability-scale span:last-child").first().getAttribute("title"), /^Latest check: 2026-/);
+  fixtureNow += 60000;
+  homeLatestLagMs = 6 * 60000;
+  await page.clock.setFixedTime(new Date(fixtureNow));
+  await page.clock.fastForward(60001);
+  await page.waitForFunction(() => document.querySelector(".availability-scale span:last-child")?.textContent === "6m ago");
+  homeLatestLagMs = 0;
+  fixtureNow = Date.parse("2026-12-08T00:30:00Z");
+  await page.clock.setFixedTime(new Date(fixtureNow));
   const context2 = await browser.newContext({ serviceWorkers: "block", timezoneId: "Asia/Tokyo" });
   // Routes are context-local: this second clock must not call live GitHub during CI.
   await context2.route("https://api.github.com/**", (route) => route.fulfill({json: []}));
@@ -530,8 +543,8 @@ try {
   const boundaryLabels2 = await page2.locator(".availability-scale").first().locator("span").allTextContents();
   assert.deepEqual(boundaryLabels2, boundaryLabels);
   for (const [now, expected] of [
-    ["2026-12-08T06:30:00Z", ["Nov 30 23:30 PT", "Today 23:30 PT"]],
-    ["2026-12-08T07:30:00Z", ["Dec 1 00:30 PT", "Today 00:30 PT"]],
+    ["2026-12-08T06:30:00Z", ["Nov 30", "now"]],
+    ["2026-12-08T07:30:00Z", ["Dec 1", "now"]],
   ]) {
     fixtureNow = Date.parse(now);
     for (const tab of [page, page2]) {
