@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { evaluate, initialState, authorizeResolution } from "./incident-engine.mjs";
 import { publishMetrics, metricRows } from "./incident-metrics.mjs";
 import { createIncidentClient, publicIssue, publicComment, incidentPhase, phaseAuthority } from "./incident-data.mjs";
 const start=Date.parse("2026-12-08T12:00:00.000Z"), iso=(minutes)=>new Date(start+minutes*60000).toISOString();
@@ -8,7 +9,8 @@ const bot={id:41898282,login:"github-actions[bot]",type:"Bot"};
 const issue=(patch={})=>({number:1,title:"Portal investigation",body:"Status: Investigating\n\nOriginal report",state:"open",user:bot,author_association:"NONE",labels:[{name:"status"},{name:"incident-automation"}],created_at:iso(0),updated_at:iso(0),closed_at:null,comments:0,...patch});
 const comment=(patch={})=>({id:12,body:"Status: Monitoring",user:human(),author_association:"MEMBER",created_at:iso(5),updated_at:iso(5),...patch});
 const observations=(probe="bad", server="unknown")=>({portal:{probe:{value:probe},server:{value:server}},website:{probe:{value:"healthy"},server:{value:"healthy"}}});
-const notificationState=()=>({version:1,operations:{},services:{portal:{signals:{server:{valid:false,healthy:0},probe:{valid:true,value:"bad",healthy:0}},episode:{id:"episode",causes:["server"],humanClosed:false,recoveredAt:null}},website:{signals:{server:{valid:true,healthy:2},probe:{valid:true,healthy:2}},episode:null}}});
+const sourceRows=(at,probe="healthy",server="bad")=>Object.fromEntries(Object.entries(observations(probe,server)).map(([slug,r])=>[slug,{probe:{...r.probe,at:new Date(at).toISOString()},server:{...r.server,at:new Date(at).toISOString(),activityAt:new Date(at).toISOString()}}]));
+const notificationState=()=>{let state=initialState();for(const min of [-10,-5,0])state=evaluate(state,sourceRows(start+min*60000),start+min*60000);return state;};
 const slugs=["portal","website"];
 class AlertModel {
   samples=new Map(); firing=new Set(); missing=new Map(); unexpectedResolutions=[];
@@ -37,14 +39,15 @@ test("attempted active series keeps refreshing through >25m probe failure, missi
    state=JSON.parse(JSON.stringify(state)); // Real durable JSON shape, not a retained local binding.
    const rows=observations(min%10===0?"unknown":"bad");
    if(min===20)rows.portal={probe:{value:"unknown"},server:{value:"unknown"}};
+   state=evaluate(state,sourceRows(start+min*60000,rows.portal.probe.value,rows.portal.server.value),start+min*60000);
    await publishMetrics(state,rows,start+min*60000,slugs,{save,deliver});
   }
   model.evaluate(start+min*60000); // Grafana evaluates each minute, independently of five-minute publication.
   assert.equal(model.firing.has("portal"),true);assert.equal(model.samples.get("portal").value,1);
  }
  assert.deepEqual(model.unexpectedResolutions,[]);
- state.services.portal.episode=null;state.services.portal.signals={server:{valid:true,healthy:2},probe:{valid:true,healthy:2}};
- await publishMetrics(state,observations("healthy","healthy"),start+45*60000,slugs,{save,deliver});model.evaluate(start+45*60000);
+ for(const min of [45,50])state=evaluate(state,sourceRows(start+min*60000,"healthy","healthy"),start+min*60000);
+ await publishMetrics(state,observations("healthy","healthy"),start+50*60000,slugs,{save,deliver});model.evaluate(start+50*60000);
  assert.equal(model.samples.get("portal").value,0);assert.equal(model.firing.has("portal"),false);assert.equal(state.notificationSeries.portal.active,false);
 });
 test("ambiguous published1 is durable before sending and survives rejected old outbox replay",async()=>{
@@ -59,8 +62,8 @@ test("ambiguous published1 is durable before sending and survives rejected old o
 });
 test("new alerts remain suppressed under an existing probe failure; human closure authorizes0",async()=>{
  const state=notificationState();assert.equal(metricRows(state,observations(),start,slugs).some(r=>r.service==="portal"),false);
- state.notificationSeries={portal:{active:true}};assert.equal(metricRows(state,observations(),start,slugs).find(r=>r.service==="portal").value,1);
- state.services.portal.episode.humanClosed=true;assert.equal(metricRows(state,observations(),start,slugs).find(r=>r.service==="portal").value,0);
+ state.notificationSeries={portal:{active:true,episodeId:state.services.portal.episode.id}};assert.equal(metricRows(state,observations(),start,slugs).find(r=>r.service==="portal").value,1);
+ state.services.portal.episode.humanClosed=true;authorizeResolution(state.services.portal,state.services.portal.episode,iso(10),"human-closure");assert.equal(metricRows(state,observations(),start,slugs).find(r=>r.service==="portal").value,0);
 });
 test("only validated maintainer associations and the exact explicit automation can direct phase",()=>{
  const i=publicIssue(issue());
@@ -79,7 +82,7 @@ test("community body does not gain phase authority merely by receiving a status 
  assert.equal(incidentPhase(i),"Investigating");assert.equal(phaseAuthority(i,i),"Discussion");
  assert.equal(incidentPhase(publicIssue(issue({user:human(8,"community"),author_association:"NONE",body:"Status: Identified",labels:[{name:"status"},{name:"monitoring"}]}))),"Monitoring");
 });
-test("Home/detail agree on trusted comment-only edits, ties, outsiders and observed body directive changes",async()=>{
+test("Home/detail agree on canonical comment precedence, ties, outsiders and body baseline edits",async()=>{
  let current=issue(),comments=[];
  const client=createIncidentClient({owner:"nwplus",repo:"status"},async(url)=>Response.json(url.includes("/comments?")?comments:url.includes("/issues/1")?current:[current]),()=>start);
  const both=async(expected)=>{assert.equal((await client.list()).issues[0].phase,expected);assert.equal((await client.detail(1)).phase,expected);};
@@ -88,7 +91,7 @@ test("Home/detail agree on trusted comment-only edits, ties, outsiders and obser
  current={...current,updated_at:iso(10)};comments[0]={...comments[0],body:"Status: Monitoring",updated_at:iso(10)};await both("Monitoring");
  assert.equal(current.body,issue().body,"initial body remains untouched during comment-only tests");
  current={...current,updated_at:iso(15),body:current.body+"\nCopy correction."};await both("Monitoring");
- current={...current,updated_at:iso(20),body:"Status: Identified\nA genuine body directive edit."};await both("Identified");
+ current={...current,updated_at:iso(20),body:"Status: Identified\nA genuine body directive edit."};await both("Monitoring");
  current={...current,updated_at:iso(25)};comments[0]={...comments[0],updated_at:iso(25)};await both("Monitoring");
  current={...current,updated_at:iso(30),body:"Status: Investigating"};comments[0]={...comments[0],body:"Status: Identified",updated_at:iso(30)};await both("Identified");
  current={...current,comments:2,updated_at:iso(35)};comments.push(comment({id:13,user:human(9,"outsider"),author_association:"NONE",body:"Status: Monitoring",created_at:iso(35),updated_at:iso(35)}));await both("Identified");
@@ -117,6 +120,7 @@ test("actual runner refreshes durable active notifications even when Git telemet
   const u=new URL(url),path=u.pathname;
   if(u.hostname==='prometheus-test.grafana.net'){if(!saved.notificationSeries.portal.active||!saved.metricOutbox.some(r=>r.service==='portal'&&r.value===1))throw new Error('intent not saved');metricCalls++;return new Response('',{status:200});}
   if(u.hostname!=='api.github.com')throw new Error('unexpected host');
+  if(path.endsWith('/issues')&&(!options.method||options.method==='GET'))return Response.json([]);
   if(path.endsWith('/labels'))return Response.json(['status','incident-automation','portal','website'].map(name=>({name})));
   if(path.includes('/git/ref/'))return Response.json({object:{sha:'base'}});
   if(path.endsWith('/contents/state.json'))return Response.json({encoding:'base64',size:JSON.stringify(state).length,content:Buffer.from(JSON.stringify(state)).toString('base64')});

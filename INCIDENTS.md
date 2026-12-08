@@ -34,12 +34,31 @@ persisted watermark survives runner restarts. This is not historical backfill or
 an exact real-time monitor: delayed/skipped Actions and publisher failures delay
 incidents. It adds no requests or code to the Cloudflare publisher.
 
-One service has one ongoing episode, coalescing sustained probe and server
-causes. New issues say Investigating. Recovery posts one fixed, timestamped
-comment and closes the issue only after the healthy-observation requirement.
-A human closure suppresses reopening the same episode until trusted recovery
-rearms it. Removing automation identity/labels or introducing duplicate markers
-stops reconciliation for operator review, rather than creating a replacement.
+Each service has one source-qualified active epoch, plus a separate queue of
+resolved epochs whose GitHub delivery is unfinished. Epoch identity is derived
+from service and the original qualifying bad streak. Recovery is terminal for
+that epoch: two valid healthy observations move it to `pendingClosures` and
+persist `notification: {state: "resolved", episodeId, at, reason}`. Unknown,
+incomplete, stale or replayed data cannot undo this transition. A later server
+activation requires a NEW source-qualified sustained bad streak after recovery,
+with a different epoch ID, not the presence of an unclosed GitHub record.
+
+The active epoch's notification authorization and immutable old recovery records
+are independent of issue delivery. A failed/ambiguous close leaves the old issue
+queued, not the detector active. Its one recovery comment says Monitoring while
+closure is pending. Closed GitHub issues show Resolved. If a genuinely new
+failure qualifies before old closure succeeds, it gets its own new epoch and
+issue; the old issue may temporarily remain open because delivery failed. This
+is delivery lag for a resolved earlier episode, not two active detector epochs.
+Old recovery comments and closes target only the old marker/issue number and
+never change the newer epoch's notification authorization.
+
+A human closure authorizes a resolved notification for that epoch and suppresses
+reactivation until trusted recovery rearms the detector. Manually reopening the
+GitHub issue does not itself constitute a new source-qualified notification
+activation. Removing automation identity/labels or introducing duplicate markers
+stops the affected reconciliation for operator review, rather than replacing
+its canonical issue.
 
 ## Durable writes and ambiguous outcomes
 
@@ -98,22 +117,25 @@ are marked Maintainer update or Automation update. The first nonempty line must
 be exactly `Status: Investigating`, `Status: Identified` or `Status: Monitoring`.
 Quotes and directive-looking text later in a discussion are not commands.
 
-The newest trusted comment directive uses the comment's own `updated_at`.
-On timestamp ties, a comment wins over the body, then the greater comment ID
-breaks comment ties deterministically. GitHub's `issue.updated_at` is an activity
-clock, not a body-edit clock: new comments must not reset an unchanged initial
-Investigating body above a later Identified/Monitoring comment.
+Phase is a pure function of the current canonical records, with this precedence:
 
-A first-seen body directive is a baseline at `created_at`. The shared client
-advances that body's phase clock only when it actually observes the directive
-change, using that revision's activity clock as an upper bound. Body copy edits
-without a directive change do not override newer comments. Home/detail within
-that client share this observation history and resolver. Current manual body
-text always refreshes. GitHub's anonymous REST response does not reveal the true
-historical body-edit time: a cold visitor cannot reconstruct an edit made before
-its first read. It therefore conservatively prefers newer trusted comments.
-Use a phase label or a new trusted comment for an unambiguous override across
-all visitors; this implementation does not invent a missing body-edit timestamp.
+1. Repository-controlled explicit phase labels (as ordered above).
+2. The eligible trusted `Status:` comment with greatest canonical `updated_at`;
+   equal timestamps use greater numeric comment ID. Body activity timestamps
+   never compete with comments.
+3. A trusted issue body's directive, ONLY when no eligible trusted phase comment
+   exists. Otherwise the fallback is Investigating.
+
+Editing the body always refreshes displayed text, but it cannot change phase
+once an eligible trusted comment exists. To change phase then, use a phase label
+or create/edit an authorized `Status:` comment. Deleting the last eligible phase
+comment restores the current trusted body baseline. Ordinary discussion and
+unknown authors do not become phase authority when trusted comments disappear.
+
+There is no visitor body-version cache, observed-edit timestamp or inferred
+body-edit clock. Home, detail, fresh clients and reloaded pages use exactly the
+same current labels/body/comment records and resolver. `issue.updated_at` remains
+an activity timestamp for display, not an authoritative body-phase clock.
 
 ### Anonymous requests and failure states
 
@@ -122,7 +144,7 @@ closed history, plus fully paginated comments only for open status incidents
 with comments and no explicit phase label. Closed history, maintenance and
 phase-labelled issues need no Home comment reads. Missing comment counts trigger
 a read, not an assumed zero. Detail reads its issue and comments. Shared streams
-reuse ETags, in-flight requests, cache, body observations and a request budget.
+reuse ETags, in-flight requests, cache and a request budget.
 Each endpoint follows at most ten 100-item pages; incomplete pagination fails
 closed. If any required comment read fails, the phase view is unavailable rather
 than silently presenting the old body phase as current.
@@ -172,28 +194,36 @@ to the existing Grafana Cloud Prometheus remote-write endpoint. Only approved
 service labels and 0/1 values are encoded with standard remote-write v1
 protobuf/raw Snappy, without another dependency or service.
 
-Durable `notificationSeries` state and `metricOutbox` are saved together before
-attempting network delivery. A `1` intent is latched active even if the response
-is lost. Restart recovery also latches older persisted outbox intents before
-replaying them. The latch survives clearing the outbox after successful delivery
-and does not depend on the current probe/source remaining available. Missing,
-malformed or unreadable Git telemetry still refreshes known active notification
-series, while the Actions run reports source unavailability after that attempt.
-Issue-reconciliation errors likewise do not silently stop those refreshes.
+The source evaluator owns `notification` (active/resolved epoch authorization)
+and `lastResolution` (the previous authorized resolution). GitHub delivery owns
+`pendingClosures`; the metric transport owns `notificationSeries` and
+`metricOutbox`. These are distinct states: an unclosed issue cannot reactivate
+a resolved notification, and a late old close cannot resolve a newer epoch.
+Source transitions are saved BEFORE metric delivery or issue reconciliation.
 
-A previous sample is first retried with its exact timestamp/value. If it is
-rejected or ambiguous, a newly saved current sample may supersede it using the
-same stable series identity and current authorized lifecycle value. Old rejected
-`1` samples therefore cannot permanently block a fresh active heartbeat. This
-is not an unrecorded outcome reset or a new per-run alert identity. Delivery
-failure leaves the latest durable outbox for the next run.
+Transport intent records service, epoch ID, value and timestamp. The epoch ID is
+local outbox metadata, NOT another Prometheus label; wire cardinality stays fixed.
+A potentially sent active `1` is latched before delivery and continues refreshing
+through bad/unknown probes and missing/error telemetry. Source/issue API failures
+do not block refresh after state was safely saved. A lost CAS fences the whole
+invocation before another side effect; this is not a promise that Actions or a
+GitHub state-store outage can be survived without execution/persistence.
 
-Only explicit trusted recovery (including the healthy-observation hysteresis)
-or an allowed human issue closure authorizes transition to `0`. A previously
-authorized resolution may continue refreshing `0`; it describes incident state,
-not a claim that missing service telemetry is healthy. Unknown data alone cannot
-resolve an active latch. Scope changes or malformed notification state require
-operator reconciliation, not deletion or inferred recovery.
+Before replaying an outbox, the publisher compares its value AND epoch with the
+current durable authorization. An obsolete active `1` for recovered A is retired
+before sending `0`; an obsolete `0` for A cannot be sent after newer B activates.
+A still-authorized ambiguous sample retries its exact timestamp/value, then may
+be refreshed with a newly saved current timestamp. Rejected old samples therefore
+cannot permanently block a live heartbeat. A malformed or ambiguous legacy
+intent spanning multiple epochs requires operator reconciliation, not guessing.
+Delivery failure keeps the latest authorized outbox for restart.
+
+Only trusted recovery/hysteresis or an allowed human closure authorizes `0`.
+Once authorized, resolution remains terminal across unknown telemetry, source
+replay, incomplete windows, restart, ambiguous metric delivery and GitHub closure
+failure. NEW activation requires the evaluator's new sustained-failure epoch.
+A previously authorized resolution may keep refreshing `0`; that describes
+incident state, not a claim that unavailable service telemetry is healthy.
 
 Grafana's `KeepLast` for whole-query NoData does **not** cover a missing series
 when another service still returns data: `last_over_time(...[20m])` eventually

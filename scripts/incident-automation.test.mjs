@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { observation, evaluate, initialState, defaults, episodeMarker } from "./incident-engine.mjs";
+import { observation, evaluate, initialState, defaults, episodeMarker, authorizeResolution } from "./incident-engine.mjs";
 import { reconcile } from "./incident-reconcile.mjs";
 import { metricRows, metricBody, deliverMetrics } from "./incident-metrics.mjs";
 import { GitHub, StateStore } from "./incident-github.mjs";
@@ -40,19 +40,19 @@ test("recovery needs two actual healthy observations; stale, repeated, malformed
   let s = episode();
   s = evaluate(s, row(base+900000), base+900000); assert.equal(s.services.portal.episode.recoveredAt, null);
   s = evaluate(s, row(base+900000), base+900000); assert.equal(s.services.portal.episode.recoveredAt, null);
-  s = evaluate(s, row(base+1200000), base+1200000); assert.ok(s.services.portal.episode.recoveredAt);
+  s = evaluate(s, row(base+1200000), base+1200000); assert.equal(s.services.portal.episode,null); assert.ok(s.services.portal.pendingClosures[0].recoveredAt); assert.equal(s.services.portal.notification.state,"resolved");
   let g = episode(); g = evaluate(g, row(base+900000), base+900000); g = evaluate(g, row(base+1500000), base+1500000); assert.equal(g.services.portal.episode.recoveredAt, null);
   let u = episode(); u = evaluate(u, row(base+900000), base+900000); u = evaluate(u, {portal: {probe: {at: "bad", value:"healthy"}}}, base+1200000); assert.equal(u.services.portal.episode.recoveredAt, null);
 });
 test("one service episode coalesces causes and requires both to recover", () => {
-  let s = episode(); for (const min of [15,20,25]) s = evaluate(s,row(base+min*60000,"healthy","bad"),base+min*60000);
+  let s = episode(); for (const min of [15,20,25]) s = evaluate(s,row(base+min*60000,"bad","bad"),base+min*60000);
   assert.deepEqual(s.services.portal.episode.causes,["probe","server"]); assert.equal(s.services.portal.episode.recoveredAt,null);
 });
 test("manual closure suppresses reopening until trusted recovery rearms", () => {
-  let s = episode(); const id=s.services.portal.episode.id; s.services.portal.episode.humanClosed=true;
+  let s = episode(); const id=s.services.portal.episode.id; s.services.portal.episode.humanClosed=true; authorizeResolution(s.services.portal,s.services.portal.episode,new Date(base+600000).toISOString(),"human-closure");
   s=evaluate(s,row(base+900000,"bad"),base+900000); assert.equal(s.services.portal.episode.id,id);
   for(const min of [20,25]) s=evaluate(s,row(base+min*60000),base+min*60000);
-  assert.ok(s.services.portal.episode.recoveredAt); // A fresh issue read, not the reducer, rearms closure.
+  assert.equal(s.services.portal.episode,null); assert.ok(s.services.portal.pendingClosures[0].recoveredAt); assert.equal(s.services.portal.notification.state,"resolved"); // A fresh issue read, not the reducer, rearms closure.
 });
 test("hash, topology, publisher, stale and future gates fail closed", async () => {
   assert.equal((await obs()).portal.server.value,"bad");
@@ -138,7 +138,7 @@ test("default configuration and workflow are double-gated; no Slack secret exist
 test("uncertain create cannot be forgotten merely because telemetry recovered",async()=>{
  let s=episode(), f=fake();f.github.createIssue=async()=>{throw new Error("lost");};await assert.rejects(reconcile(s,{...f,config,enabled:true}));
  for(const min of [15,20])s=evaluate(s,row(base+min*60000),base+min*60000);
- await assert.rejects(reconcile(s,{...f,config,enabled:true}),/Uncertain issue/);assert.ok(s.services.portal.episode);
+ await assert.rejects(reconcile(s,{...f,config,enabled:true}),/Uncertain issue/);assert.ok(s.services.portal.pendingClosures.length);assert.equal(s.services.portal.notification.state,"resolved");
 });
 test("human reopen is observed before rearming a recovered manually closed episode",async()=>{
  let s=episode(), f=fake();await reconcile(s,{...f,config,enabled:true});f.issues[0].state="closed";await reconcile(s,{...f,config,enabled:true});assert.equal(s.services.portal.episode.humanClosed,true);

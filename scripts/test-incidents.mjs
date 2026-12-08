@@ -28,12 +28,13 @@ const issue = () => ({number: 1, title: "Portal: investigating service disruptio
 const results = [];
 try {
   for (const width of [1280, 390]) for (const theme of ["light", "dark"]) {
-    let current = issue(), comments = [], fail = false, notModified = false, requests = 0, conditional = 0, listReads = 0, commentReads = 0;
+    let current = issue(), comments = [], fail = false, rateLimited = false, notModified = false, requests = 0, conditional = 0, listReads = 0, commentReads = 0;
     const context = await browser.newContext({viewport: {width, height: 900}, serviceWorkers: "block"});
     await context.addInitScript((theme) => {localStorage.setItem("nwplus-theme", theme);}, theme);
     await context.route("https://api.github.com/**", async (route) => {
       const u = new URL(route.request().url()); requests++;
       if (route.request().headers()["if-none-match"]) conditional++;
+      if (rateLimited) {await route.fulfill({status: 429, body: "rate limited", headers: {"retry-after": "900", "access-control-expose-headers": "retry-after"}}); return;}
       if (fail) {await route.fulfill({status: 503, body: "unavailable"}); return;}
       if (notModified && route.request().headers()["if-none-match"]) {await route.fulfill({status: 304}); return;}
       const isComments = u.pathname.endsWith("/comments"), isDetail = u.pathname.endsWith("/issues/1");
@@ -88,34 +89,72 @@ try {
     for (const page of pages) assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await home.screenshot({path: join(out, `incidents-home-${width}-${theme}.png`), fullPage: true, timeout: 12000});
     await detail.screenshot({path: join(out, `incidents-detail-${width}-${theme}.png`), fullPage: true, timeout: 12000});
-    // A later legitimate edit to that original trusted comment changes both views without a reload.
-    current = {...current, updated_at: iso(20)}; comments[0] = update("Status: Identified\n\nRechecking a separate operation.", 20);
-    await tick(20, "Identified");
-    current = {...current, updated_at: iso(25)}; comments[0] = update("Status: Monitoring\n\nFinal recovery verification.", 25);
-    await tick(25, "Monitoring");
-    current = {...current, title: "Portal restored", state: "closed", closed_at: iso(30), updated_at: iso(30)};
-    await tick(30, "Resolved");
+    // Body ONLY changes after a trusted phase comment. Warm, cold and reload views must agree.
+    const untouchedComments = JSON.stringify(comments);
+    current = {...current, updated_at: iso(20), body: "Status: Identified\nBody-only correction, not a new authoritative phase update."};
+    await tick(20, "Monitoring"); assert.equal(JSON.stringify(comments), untouchedComments);
+    await detail.getByText(current.body, {exact: true}).waitFor();
+    const canonicalRecords = JSON.stringify([current, comments]);
+    const coldHome = await context.newPage(), coldDetail = await context.newPage();
+    await coldHome.goto(origin); await coldHome.locator('[data-incident-number="1"] [data-incident-phase="Monitoring"]').waitFor();
+    await coldDetail.goto(origin + "/incident/1"); await coldDetail.locator('h2 [data-incident-phase="Monitoring"]').waitFor();
+    await coldDetail.getByText(current.body, {exact: true}).waitFor();
+    await home.reload(); await homePhase("Monitoring").waitFor();
+    await detail.reload(); await detailPhase("Monitoring").waitFor();
+    assert.equal(JSON.stringify([current, comments]), canonicalRecords);
+    await coldHome.close(); await coldDetail.close();
+    await home.screenshot({path: join(out, `incidents-canonical-home-${width}-${theme}.png`), fullPage: true, timeout: 12000});
+    await detail.screenshot({path: join(out, `incidents-canonical-detail-${width}-${theme}.png`), fullPage: true, timeout: 12000});
+    // Maintainer-controlled labels override comments. Removing the label restores canonical comment precedence.
+    current = {...current, updated_at: iso(25), labels: [...current.labels, {name: "identified"}]};
+    await tick(25, "Identified"); assert.equal(JSON.stringify(comments), untouchedComments);
+    current = {...current, updated_at: iso(30), labels: current.labels.filter((l) => l.name !== "identified")};
+    await tick(30, "Monitoring");
+    // Comment edits and deletion are separate from body edits and each update both views.
+    const bodyAfterCorrection = current.body;
+    current = {...current, updated_at: iso(35)}; comments[0] = update("Status: Investigating\nA new trusted comment edit.", 35);
+    await tick(35, "Investigating"); assert.equal(current.body, bodyAfterCorrection);
+    current = {...current, updated_at: iso(40), comments: 1}; comments = comments.filter((c) => c.id !== 12);
+    await tick(40, "Identified"); await detail.getByText("@outsider · Discussion", {exact: true}).waitFor();
+    current = {...current, updated_at: iso(45), comments: 2};
+    comments.push(update("Status: Monitoring\nUnknown association is not a phase update.", 45, {id: 14, user: {id: 19, login: "unknown-member", type: "User"}, author_association: undefined, created_at: iso(45)}));
+    await tick(45, "Identified"); await detail.getByText("@unknown-member · Discussion", {exact: true}).waitFor();
+    current = {...current, updated_at: iso(50), comments: 4};
+    comments.push(update("Status: Identified", 50, {id: 29, created_at: iso(50)}), update("Status: Monitoring", 50, {id: 30, created_at: iso(50)}));
+    await tick(50, "Monitoring"); assert.equal(current.body, bodyAfterCorrection);
+    current = {...current, title: "Portal restored", state: "closed", closed_at: iso(55), updated_at: iso(55)};
+    await tick(55, "Resolved");
     await home.getByRole("heading", {name: "Past incidents", exact: true}).waitFor();
     await home.getByText("No open incidents. Availability is reported separately below.", {exact: true}).waitFor();
-    assert.equal(current.body, originalBody, "closure/history also retains the original automated body");
     notModified = true;
     const home304 = home.waitForResponse((r) => r.url().includes("api.github.com") && r.status() === 304);
     const detail304 = detail.waitForResponse((r) => r.url().includes("api.github.com") && r.status() === 304);
-    await home.clock.fastForward(300000); await home304; await detail304;
+    await home.clock.setFixedTime(new Date(iso(60))); await home.clock.fastForward(300000); await home304; await detail304;
     assert.ok(conditional >= 2);
     fail = true; notModified = false;
-    await home.clock.fastForward(300000);
+    await home.clock.setFixedTime(new Date(iso(65))); await home.clock.fastForward(300000);
     await home.locator('[data-incidents-state="unavailable"]').first().waitFor();
     await detail.locator('[data-incident-state="unavailable"]').waitFor();
     await homePhase("Resolved").waitFor(); await detailPhase("Resolved").waitFor();
     assert.equal(await home.getByText("Incident updates unavailable.", {exact: false}).count(), 1);
-    fail = false;
+    fail = false; rateLimited = true;
+    const home429 = home.waitForResponse((r) => r.status() === 429 && r.url().includes("api.github.com"));
+    const detail429 = detail.waitForResponse((r) => r.status() === 429 && r.url().includes("api.github.com"));
+    await home.clock.setFixedTime(new Date(iso(70))); await home.clock.fastForward(300000); await home429; await detail429;
+    const beforeBackoff = requests;
+    await home.clock.setFixedTime(new Date(iso(75))); await home.clock.fastForward(300000);
+    assert.equal(requests, beforeBackoff, "shared per-page backoff prevents another anonymous fetch");
+    rateLimited = false;
+    const homeRecovery = home.waitForResponse((r) => r.status() === 200 && r.url().includes("api.github.com"));
+    const detailRecovery = detail.waitForResponse((r) => r.status() === 200 && r.url().includes("api.github.com"));
+    await home.clock.setFixedTime(new Date(iso(90))); await home.clock.fastForward(900000); await homeRecovery; await detailRecovery;
+    await home.locator('[data-incidents-state="ready"]').first().waitFor(); await detail.locator('[data-incident-state="ready"]').waitFor();
     await home.getByRole("link", {name: "Incident #1"}).first().focus(); await home.keyboard.press("Enter");
     await home.locator('h2 [data-incident-phase="Resolved"]').waitFor();
     assert.deepEqual(errors, []);
-    results.push({width, theme, requests, conditional, listReads, commentReads, commentOnlyBodyUnchanged: true, phases: ["Investigating", "Identified", "Monitoring", "Monitoring (outsider ignored)", "Identified", "Monitoring", "Resolved"], errors});
+    results.push({width, theme, requests, conditional, listReads, commentReads, initialCommentOnlyBodyUnchanged: true, canonicalWarmColdReloadAgreement: true, bodyOnlyEditCannotOverrideComment: true, rateBackoffVerified: true, phases: ["Investigating", "Identified", "Monitoring", "Monitoring (outsider ignored)", "Monitoring (body-only, warm/cold/reload)", "Identified (label)", "Monitoring (label removed)", "Investigating (comment edit)", "Identified (comment deleted)", "Identified (unknown author ignored)", "Monitoring (comment-ID tie)", "Resolved"], errors});
     await context.close();
   }
   await writeFile(join(out, "incident-browser-results.json"), JSON.stringify(results, null, 2));
-  console.log("Incident mounted checks passed: no-reload Home/detail trusted comment-only phases and ties with untouched body; outsider ignored/attributed; closure/history; shared reads, 304, failed-fetch retention, wrapping, safe text; desktop/mobile and both themes.");
+  console.log("Incident mounted checks passed: canonical no-reload Home/detail plus cold/reloaded routes; comment-only, body-only, labels, edits/deletions and ties; outsider/unknown ignored and attributed; closure/history; shared reads, 304, failed-fetch retention, wrapping, safe text; desktop/mobile and both themes.");
 } finally {await browser.close(); await new Promise((r) => server.close(r));}

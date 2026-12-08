@@ -21,59 +21,78 @@ export function metricBody(rows, allowedSlugs) {
   const literal = body.length < 60 ? Buffer.from([size << 2]) : size < 256 ? Buffer.from([60 << 2, size]) : Buffer.from([61 << 2, size & 255, size >> 8]);
   return Buffer.concat([uint(body.length), literal, body]);
 }
-function attemptedActive(state, service) {
-  return state.notificationSeries?.[service]?.active === true || state.metricOutbox?.some((row) => row.service === service && row.value === 1);
+function rowFor(service, value, now, episodeId = null) {return {service, value, at: now, episodeId};}
+function pendingEpoch(state, service, row) {
+  if (Object.hasOwn(row, "episodeId")) return row.episodeId;
+  const record = state.services[service], life = record?.notification, known = state.notificationSeries?.[service];
+  if (record?.lastResolution && life?.state === "active" && life.episodeId !== record.lastResolution.episodeId) throw new Error("Legacy metric intent spans epochs; operator reconciliation required");
+  return known?.episodeId || life?.episodeId || record?.episode?.id || null;
 }
 export function metricRows(state, observations, now, configuredSlugs) {
   return configuredSlugs.flatMap((service) => {
-    const record = state.services[service], ep = record?.episode;
-    const active = attemptedActive(state, service), known = state.notificationSeries?.[service];
+    const record = state.services[service], life = record?.notification, known = state.notificationSeries?.[service];
+    if (life?.state === "resolved") return [rowFor(service, 0, now, life.episodeId)];
+    if (life?.state === "active" && record.episode?.id === life.episodeId && record.episode.causes.includes("server")) {
+      // A resolved epoch is terminal even if an old retained record or replay says active.
+      if (known?.resolvedEpisodeId === life.episodeId) return [rowFor(service, 0, now, life.episodeId)];
+      const attempted = (known?.active === true && known.episodeId === life.episodeId) ||
+        state.metricOutbox?.some((r) => r.service === service && r.value === 1 && pendingEpoch(state, service, r) === life.episodeId);
+      if (attempted || observations[service]?.probe.value !== "bad") return [rowFor(service, 1, now, life.episodeId)];
+      // NEW B is probe-suppressed; finishing a previously authorized A resolution cannot silence B's probe alert.
+      if (record.lastResolution) return [rowFor(service, 0, now, record.lastResolution.episodeId)];
+      return [];
+    }
+    if (record?.lastResolution) return [rowFor(service, 0, now, record.lastResolution.episodeId)];
+    // Legacy active transport state can keep its heartbeat, never create an activation from episode presence.
+    const legacyPending = state.metricOutbox?.find((r) => r.service === service && r.value === 1);
     const recovered = observations[service]?.server.value === "healthy" && record?.signals.server.valid && record.signals.server.healthy >= 2 &&
       observations[service]?.probe.value === "healthy" && record?.signals.probe.valid;
-    if (ep?.humanClosed || (ep ? !!ep.recoveredAt : recovered)) return [{service, value: 0, at: now}];
-    // A potentially published series must not disappear while another service remains present.
-    // Grafana MissingSeries eviction is distinct from whole-query NoData/KeepLast.
-    if (active) return [{service, value: 1, at: now}];
-    if (ep?.causes.includes("server") && !ep.recoveredAt) {
-      if (observations[service]?.probe.value === "bad") return []; // Only NEW alerts are suppressed.
-      return [{service, value: 1, at: now}];
-    }
-    // Refresh a previously authorized resolution, not an inferred healthy-service zero.
-    if (known?.active === false) return [{service, value: 0, at: now}];
+    if (record?.episode?.humanClosed || recovered) return [rowFor(service, 0, now, known?.episodeId || null)];
+    if (known?.active) return [rowFor(service, 1, now, known.episodeId || null)];
+    if (known?.active === false) return [rowFor(service, 0, now, known.episodeId || null)];
+    if (legacyPending) return [rowFor(service, 1, now, pendingEpoch(state, service, legacyPending))];
     return [];
   });
 }
 export function rememberMetricBatch(state, rows) {
-  if (!Array.isArray(rows) || rows.some((r) => ![0, 1].includes(r.value) || !Number.isSafeInteger(r.at) || r.at <= 0 || typeof r.service !== "string")) throw new Error("Invalid persisted metric intent");
+  if (!Array.isArray(rows) || rows.some((r) => ![0, 1].includes(r.value) || !Number.isSafeInteger(r.at) || r.at <= 0 || typeof r.service !== "string" || (r.episodeId !== null && typeof r.episodeId !== "string"))) throw new Error("Invalid persisted metric intent");
   state.notificationSeries ||= {};
   for (const row of rows) {
     const prior = state.notificationSeries[row.service];
-    state.notificationSeries[row.service] = {active: row.value === 1,
-      firstAttemptAt: prior?.active === (row.value === 1) && Number.isSafeInteger(prior.firstAttemptAt) ? prior.firstAttemptAt : row.at,
+    state.notificationSeries[row.service] = {active: row.value === 1, episodeId: row.episodeId,
+      resolvedEpisodeId: row.value === 0 && row.episodeId ? row.episodeId : prior?.resolvedEpisodeId || null,
+      firstAttemptAt: prior?.active === (row.value === 1) && prior.episodeId === row.episodeId && Number.isSafeInteger(prior.firstAttemptAt) ? prior.firstAttemptAt : row.at,
       lastAttemptAt: row.at};
   }
 }
 export async function publishMetrics(state, observations, now, slugs, {save, deliver}) {
   const pending = state.metricOutbox || [];
-  metricBody(pending, slugs); // Validate old outboxes before interpreting a value as an authorized resolution.
+  metricBody(pending, slugs);
+  if (pending.some((r) => Object.hasOwn(r, "episodeId") && r.episodeId !== null && (typeof r.episodeId !== "string" || !/^[a-z0-9-]{1,80}$/.test(r.episodeId)))) throw new Error("Invalid persisted metric epoch");
   for (const [service, record] of Object.entries(state.notificationSeries || {})) {
     if (!slugs.includes(service) || !record || typeof record.active !== "boolean") throw new Error("Notification series requires operator reconciliation");
   }
+  // Reconcile old transport intent against current durable authorization BEFORE replay.
+  const desired = metricRows(state, observations, now, slugs), byService = new Map(desired.map((r) => [r.service, r]));
+  const compatible = pending.map((r) => ({...r, episodeId: pendingEpoch(state, r.service, r)})).filter((r) => {
+    const current = byService.get(r.service);
+    return current && current.value === r.value && current.episodeId === r.episodeId;
+  });
   let pendingError = null;
   if (pending.length) {
-    rememberMetricBatch(state, pending); // Includes old-format outboxes after restart.
-    await save(state);
-    try {await deliver(pending);}
-    catch (error) {pendingError = error;}
-    if (!pendingError) {state.metricOutbox = []; await save(state);}
+    state.metricOutbox = compatible;
+    rememberMetricBatch(state, compatible);
+    await save(state); // Obsolete A intents retire atomically; they cannot resolve or reactivate B.
+    if (compatible.length) {
+      try {await deliver(compatible);} catch (error) {pendingError = error;}
+      if (!pendingError) {state.metricOutbox = []; await save(state);}
+    }
   }
   const rows = metricRows(state, observations, now, slugs);
   if (!rows.length) {if (pendingError) throw pendingError; return;}
-  // Save both the attempted-series latch and outbox BEFORE any new network request.
-  // A newer authorized value supersedes a rejected/ambiguous old sample, not its lifecycle.
   state.metricOutbox = rows;
   rememberMetricBatch(state, rows);
-  await save(state);
+  await save(state); // Both epoch-aware outbox and attempted-series state precede delivery.
   await deliver(rows);
   state.metricOutbox = [];
   await save(state);

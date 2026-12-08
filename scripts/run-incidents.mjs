@@ -48,8 +48,8 @@ await save(state);
 // Stale data must not create or resolve issues. Existing issue/comment views still refresh independently.
 const currentAvailable = Object.values(current).some((r) => r.probe.value !== "unknown" || r.server.value !== "unknown");
 let reconciliationError = null;
-try {if (enabled && currentAvailable) await reconcile(state, {github, save, config, enabled});}
-catch (error) {reconciliationError = error;}
+try {if (enabled) await reconcile(state, {github, save, config, enabled});}
+catch (error) {if (error.incidentFenceLost) throw error; reconciliationError = error;}
 if (notify) await publishMetrics(state, current, now, settings.serverSiteSlugs, {save,
   deliver: (rows) => deliverMetrics(rows, deliveryOptions, settings.serverSiteSlugs)});
 if (sourceError) throw new Error(notify ? "Incident source unavailable; active notification series retained/refreshed" : "Incident source unavailable; no live notifications enabled");

@@ -54,11 +54,27 @@ function advance(prior = {}, row, now, p) {
   out.healthy = row.value === "healthy" && newActivity ? (consecutive && prior.value === "healthy" ? prior.healthy || 0 : 0) + 1 : 0;
   return out;
 }
+export function authorizeResolution(service, episode, at, reason = "trusted-recovery") {
+  // An old delivery completion must never replace a newer source-qualified activation.
+  if (service.notification && service.notification.episodeId !== episode.id) return;
+  const transition = {state: "resolved", episodeId: episode.id, at, reason};
+  service.notification = transition;
+  service.lastResolution = transition;
+}
+function queueRecovery(service, episode, at) {
+  episode.recoveredAt ||= at;
+  service.pendingClosures ||= [];
+  if (!service.pendingClosures.some((record) => record.id === episode.id)) service.pendingClosures.push(episode);
+  authorizeResolution(service, episode, episode.recoveredAt);
+  service.episode = null;
+}
 export function evaluate(state, observations, now, settings = defaults) {
   if (state?.version !== 1 || !state.services || !state.operations) throw new Error("Invalid durable incident state");
   const next = structuredClone(state), p = {...defaults, ...settings};
   for (const [slug, rows] of Object.entries(observations)) {
     const service = next.services[slug] ||= {signals: {}, episode: null};
+    // Preserve an already-authorized recovery from an older persisted state too.
+    if (service.episode?.recoveredAt) queueRecovery(service, service.episode, service.episode.recoveredAt);
     for (const kind of ["probe", "server"]) service.signals[kind] = advance(service.signals[kind], rows[kind], now, p);
     const triggering = ["probe", "server"].filter((kind) => {
       const signal = service.signals[kind];
@@ -68,13 +84,14 @@ export function evaluate(state, observations, now, settings = defaults) {
     if (active) {
       active.causes = [...new Set([...active.causes, ...triggering])].sort();
       const recovered = service.signals.probe.valid && service.signals.probe.value === "healthy" && active.causes.every((kind) => service.signals[kind].valid && service.signals[kind].value === "healthy" && service.signals[kind].healthy >= p.recoveryObservations);
-      if (recovered) { active.recoveredAt ||= new Date(now).toISOString(); }
-      else active.recoveredAt = null;
-      // A human closure suppresses reopening this episode until trusted recovery, then rearms.
-      // Reconciliation must reread the issue before rearming, because a human may have reopened it.
+      if (recovered) queueRecovery(service, active, new Date(now).toISOString());
     } else if (triggering.length) {
       const startedAt = triggering.map((kind) => service.signals[kind].badSince).sort()[0];
-      service.episode = {id: digest(slug + ":" + startedAt).slice(0, 24), startedAt, causes: triggering, issue: null, recoveredAt: null};
+      // A resolved epoch cannot reactivate. A later epoch needs a new sustained source streak.
+      if (service.lastResolution && time(startedAt) <= time(service.lastResolution.at)) continue;
+      const id = digest(slug + ":" + startedAt).slice(0, 24);
+      service.episode = {id, startedAt, causes: triggering, issue: null, recoveredAt: null};
+      service.notification = {state: "active", episodeId: id, at: new Date(now).toISOString(), reason: "qualified-failure"};
     }
   }
   return next;

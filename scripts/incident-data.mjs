@@ -28,16 +28,10 @@ export function incidentPhase(issue, comments = []) {
   if (issue.state === "closed") return "Resolved";
   const labels = issue.labels.map((v) => v.toLowerCase());
   for (const phase of ["Monitoring", "Identified", "Investigating"]) if (labels.includes(phase.toLowerCase())) return phase;
-  const candidates = [];
-  if (phaseAuthority(issue, issue) !== "Discussion" && directive(issue.body)) {
-    candidates.push({phase: directive(issue.body), at: Date.parse(issue.phaseBodyAt || issue.created_at), kind: 0, id: 0});
-  }
-  for (const comment of comments) if (phaseAuthority(comment, issue) !== "Discussion" && directive(comment.body)) {
-    candidates.push({phase: directive(comment.body), at: Date.parse(comment.updated_at), kind: 1, id: comment.id});
-  }
-  // Comments win ties; issue.updated_at is NOT a body-edit timestamp.
-  candidates.sort((a, b) => b.at - a.at || b.kind - a.kind || b.id - a.id);
-  return candidates[0]?.phase || "Investigating";
+  const candidates = comments.filter((c) => phaseAuthority(c, issue) !== "Discussion" && directive(c.body));
+  candidates.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id - a.id);
+  if (candidates.length) return directive(candidates[0].body);
+  return phaseAuthority(issue, issue) !== "Discussion" ? directive(issue.body) || "Investigating" : "Investigating";
 }
 export function publicIssue(i, repository = "nwplus/status") {
   if (!i || i.pull_request || !Number.isSafeInteger(i.number) || i.number <= 0 || !string(i.title, 1024) || !string(i.body ?? "", 65536) ||
@@ -45,7 +39,7 @@ export function publicIssue(i, repository = "nwplus/status") {
   const labels = i.labels.map((x) => typeof x === "string" ? x : x?.name);
   if (labels.some((s) => !string(s, 100)) || (!labels.includes("status") && !labels.includes("maintenance"))) throw new Error("Not a public status incident");
   const start = (i.body || "").match(/^\s*start:\s*(.+)$/im)?.[1]?.trim(), end = (i.body || "").match(/^\s*end:\s*(.+)$/im)?.[1]?.trim();
-  return {repository, author: publicAuthor(i.user, i.author_association), phaseBodyAt: i.created_at,
+  return {repository, author: publicAuthor(i.user, i.author_association),
     start: date(start) ? start : null, end: date(end) ? end : null, number: i.number, title: i.title, body: (i.body || "").replace(/<!--[\s\S]*?-->/g, "").trim(), state: i.state,
     created_at: i.created_at, updated_at: i.updated_at, closed_at: i.closed_at || null, labels, comments: Number.isSafeInteger(i.comments) && i.comments >= 0 ? i.comments : null};
 }
@@ -56,7 +50,7 @@ export function publicComment(c) {
 export function createIncidentClient(config, fetchImpl = fetch, clock = () => Date.now()) {
   if (!/^[A-Za-z0-9-]+$/.test(config.owner) || !/^[A-Za-z0-9_.-]+$/.test(config.repo)) throw new Error("Invalid incident repository");
   const repository = config.owner + "/" + config.repo, base = "https://api.github.com/repos/" + repository;
-  const cache = new Map(), inFlight = new Map(), bodyVersions = new Map();
+  const cache = new Map(), inFlight = new Map();
   let retryAt = 0, requests = [], total = 0;
   async function readRequest(path) {
     const now = clock();
@@ -92,14 +86,7 @@ export function createIncidentClient(config, fetchImpl = fetch, clock = () => Da
     }
     throw new Error("Incident list incomplete; view full history on GitHub");
   }
-  function projectIssue(raw) {
-    const issue = publicIssue(raw, repository), prior = bodyVersions.get(issue.number);
-    if (prior && Date.parse(issue.updated_at) < Date.parse(prior.updated_at)) throw new Error("Incident revision moved backwards");
-    // Advance the body phase clock only when the actual directive changes, not on comment activity or copy edits.
-    issue.phaseBodyAt = prior ? (directive(prior.body) !== directive(issue.body) ? issue.updated_at : prior.phaseBodyAt) : issue.created_at;
-    bodyVersions.set(issue.number, issue);
-    return issue;
-  }
+  const projectIssue = (raw) => publicIssue(raw, repository);
   const commentPages = async (n) => (await pages(`/issues/${n}/comments?sort=created&direction=asc`)).map(publicComment);
   const pollMs = (before) => Math.max(INCIDENT_POLL_MS, Math.ceil((total - before) * 3600000 / 36));
   return {
