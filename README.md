@@ -155,3 +155,10 @@ thresholds, durable intent/CAS handling, paused Grafana rule and metrics bridge,
 existing Slack ownership, tests and exact separate activation approvals. It adds
 no workload to the current Cloudflare publisher and does not certify Free CPU
 readiness, production error coverage or live Slack delivery.
+
+Readiness tooling is available at `scripts/preflight-incidents.mjs`: offline
+sanitized-evidence checks or bounded GET-only Grafana inspection, with a paused
+rule proposal and explicit remaining approvals. It cannot deploy, activate,
+post alerts or save secrets. See INCIDENTS.md for inputs, limits and exit codes.
+The platform source prerequisites are merged; live deployment/CPU/history and
+notification acceptance remain separate gates, not implicit activation.

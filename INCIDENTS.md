@@ -264,13 +264,18 @@ Grafana-managed alerting. Rule-level receiver settings are documented in merged
 1. Independently review this feature and merge through the repository PR process,
    preserving the publisher's latest main/history. Run all checks below. Keep
    `UPTIME_ENABLED=false` and do not redeploy or add load to the live publisher.
-2. Separately finish the platform publisher/error-history readiness gates.
-   PR45 CPU work and PR46 error-history work are still separate. The measured
-   22 ms median publisher is not proven safe under Workers Free's 10 ms CPU
-   budget. Do not activate error-history bindings on that evidence. Verify
-   production trusted API history, freshness, complete windows and matching scope
-   before enabling server incidents. No browser-only or staging source may drive
-   production issues.
+2. Verify deployment/runtime evidence separately from source integration.
+   The platform controller confirmed PR45 merged at `e636a2f` and PR46 merged at
+   `8fb2d40953778eaeeafc5af72cef40de2cfabf77`, with reviewed raw-byte/BOM fix
+   `cf3f30e` (December 9, 2026). Those source dependencies are no longer open.
+   This is not live publisher deployment, CPU acceptance or history activation.
+   The earlier 22 ms median was not acceptance against the 10 ms Free budget;
+   use measurements bound to the actual proposed/deployed Worker version rather
+   than treating the historical result as current. Verify production trusted API
+   history, freshness, complete windows and matching scope before enabling server
+   incidents. No browser-only or staging source may drive production issues.
+   This optional status activation must not block the separately authorized
+   platform promotion when the platform's own release gates permit it.
 3. Approve thresholds, exact service scope, public copy, automatic recovery and
    human-closure semantics. Verify existing `status`, service-slug and
    `incident-automation` labels exist (phase labels are optional operator controls).
@@ -317,6 +322,77 @@ writes and metric refreshes, not in-flight requests. Drain in-flight runs before
 changing state or credentials. Do not close issues or declare recovery as part
 of a pause. Coordinate Grafana's KeepLast alerts explicitly; disabling the
 emitter is not recovery. Re-enabling uses the same state branch and intents.
+
+## Readiness tooling, no provider writes
+
+The reviewed incident engine and metric bridge already exist. The remaining
+implementation addition is `scripts/incident-preflight.mjs`, with command-line
+entry point `scripts/preflight-incidents.mjs`. Neither has an apply, deploy,
+activate, test-alert or secret-saving operation. They do not change local flags,
+create GitHub resources, provision rules, ingest metrics or contact Slack.
+
+Two modes share the same report and paused-rule contract:
+
+- `node scripts/preflight-incidents.mjs --offline` followed by the path to an
+  existing **sanitized snapshot** evaluates saved read evidence without network
+  access. It accepts the snapshot alone or a prior collector output envelope.
+  It never echoes arbitrary input fields. Fixtures are offline planning evidence,
+  not proof of the live tenant.
+- `node scripts/preflight-incidents.mjs --read-only` consumes an already-authorized
+  local Grafana read grant from `GRAFANA_API_TOKEN`, `GRAFANA_URL`, and verified
+  non-secret `INCIDENT_GRAFANA_ORG_ID`, `INCIDENT_GRAFANA_FOLDER_UID` and
+  `INCIDENT_GRAFANA_DATASOURCE_UID`. Bind existing credentials through the local
+  secure mechanism; do not paste a token into chat, source or a new repo env file.
+  This command does not discover credentials, create a key, request more scopes,
+  or reuse a Slack/Dinubot token.
+
+Read-only mode permits only the exact HTTPS origins `nwplus.grafana.net` and
+`grafana.nwplus.io`. It first verifies the expected organization, then performs
+at most five GETs total: organization, the exact datasource UID, the exact folder
+UID, contact-point definitions, and alert-rule definitions. Scope mismatch stops
+further reads. Redirects and retries are disabled. Each request/header/body read
+is bounded by five seconds, the shared invocation by twenty seconds, and each
+response by 512 KiB; inventories over 200 receivers/rules are incomplete for
+this bounded audit. No polling or background process is started. Unauthorized,
+missing, malformed, oversized or incomplete data remains unknown, never an
+inferred safe default. Read permissions needed are organization/datasource/folder
+read and alerting-provisioning read; their availability is not inferred from a
+working metrics token or model connection.
+
+The collector projects responses in memory before returning a small snapshot.
+Raw contact-point settings can contain webhook URLs or other sensitive fields:
+never save the full provider responses. The tool retains only validated IDs,
+booleans/counts, fixed status enums and observation time. It does not retain
+organization/folder names, datasource URLs/users, webhook URLs/tokens, private
+annotations, arbitrary query text, raw error bodies or credential values.
+
+The checks require exactly one existing `nwplus-slack` Slack receiver, destination
+`#team-dev-alerts` (channel IDs require separate mapping verification), and an
+explicit enabled resolved-message setting. A matching name alone is not proof.
+They check returned rule definitions for other DIRECT references to the fixed
+incident gauge; this does not establish the absence of transitive recording
+rules or external routing duplicates. An existing active, drifted or ambiguous
+rule produces no overwrite plan. A missing rule is an expected pre-provisioning
+state; a matching paused rule can be reviewed without changing it.
+
+Output distinguishes `codePlanReady` from `activationReady`, which is ALWAYS
+false in this tool. When fresh, complete evidence passes, `pausedRule` is the
+real paused provisioning body from the existing builder. Even a successful
+collector cannot verify metrics-write scope/ingestion, quota headroom, publisher
+CPU/deployment, trusted production history, GitHub job/branch permissions or live
+Slack firing/resolved acceptance. These remain explicit unverified gates along
+with the exact publication/threshold/scope/trust/routing/secret-binding/activation
+and synthetic-test approvals listed in the report. Input fields cannot grant
+those approvals. The tool never pauses an existing live rule to manufacture a
+passing result.
+
+Exit codes: `0` means a paused CODE PLAN is ready for review, not activation;
+`2` means a complete report has unknown/blocked prerequisites; `1` means invalid
+arguments/input or unavailable preflight. Output may be captured into a NEW
+ignored evidence directory beneath `.local-work/incident-automation`; preserve
+prior runs, keep snapshot/report together, and do not treat offline results as
+live acceptance. The report is intentionally short enough to review before an
+operator separately approves any provider-writing step.
 
 ## Local verification
 
