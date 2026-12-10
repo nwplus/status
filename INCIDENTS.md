@@ -388,10 +388,14 @@ The paused-rule matcher compares the full effective contract, including both
 query `relativeTimeRange` objects, recovery settings and notification timing.
 Only root provider metadata `id` (positive integer), `updated` (UTC timestamp)
 and `provenance` (empty, `api` or `file`) is ignored, with type/value validation.
-Known omitted defaults are deliberately limited to `keepFiringFor: "0s"`, empty
+Known omitted defaults are deliberately limited to `record: null`, exactly
+`"0s"` for `keepFiringFor` or the provider's `keep_firing_for` alias, empty
 `mute_time_intervals`/`active_time_intervals`, and empty query `queryType`.
-Nonempty intervals, nonzero recovery duration and all unexpected fields remain
-part of comparison and therefore drift. No broad JSON-field dropping is used.
+Conflicting recovery aliases are rejected. The notification reminder's observed
+`repeat_interval: "1d"` is equivalent to `"24h"`; no other duration or field is
+normalized. Non-null recording configuration, nonempty intervals, nonzero or
+malformed recovery durations and all unexpected fields remain part of comparison
+and therefore drift. No broad JSON-field dropping is used.
 Query ranges must be explicit, even for expression queries; missing ranges are
 not inferred as zero. Query order by refID and group-by set order are immaterial.
 

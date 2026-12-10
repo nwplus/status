@@ -27,15 +27,20 @@ function sameValue(a, b) {
 function effectiveRule(value, datasourceUid) {
   if (!inspectableRule(value, datasourceUid) || !record(value.notification_settings)) return null;
   const r = structuredClone(value);
-  // These are the only ignored provider fields; none affects evaluation or notification behavior.
+  // Only validated provider metadata is ignored here; behavior remains part of the contract.
   const metadata = {
     id: (v) => Number.isSafeInteger(v) && v > 0,
     updated: (v) => typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(v) && Number.isFinite(Date.parse(v)),
     provenance: (v) => ["", "api", "file"].includes(v),
   };
   for (const [key, valid] of Object.entries(metadata)) if (Object.hasOwn(r, key)) {if (!valid(r[key])) return null; delete r[key];}
-  // Explicit zero/empty defaults are equivalent to omission. Non-default or unknown fields remain and drift.
+  // Only these explicit null/zero defaults are equivalent to omission; other fields still drift.
+  if (r.record === null) delete r.record;
+  if (Object.hasOwn(r, "keepFiringFor") && Object.hasOwn(r, "keep_firing_for") && r.keepFiringFor !== r.keep_firing_for) return null;
   if (r.keepFiringFor === "0s") delete r.keepFiringFor;
+  if (r.keep_firing_for === "0s") delete r.keep_firing_for;
+  // Grafana serializes the fixed 24-hour reminder as one day. Do not generalize other durations.
+  if (r.notification_settings.repeat_interval === "1d") r.notification_settings.repeat_interval = "24h";
   for (const key of ["mute_time_intervals", "active_time_intervals"]) if (Object.hasOwn(r.notification_settings, key)) {
     if (!Array.isArray(r.notification_settings[key]) || !r.notification_settings[key].every(text)) return null;
     if (r.notification_settings[key].length === 0) delete r.notification_settings[key];

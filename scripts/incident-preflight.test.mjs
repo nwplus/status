@@ -223,3 +223,51 @@ test("legacy UID receiver and renamed or unknown rule routing remain drift",asyn
   assert.equal(report.pausedRule,null);assert.equal(report.activationReady,false);
  });
 });
+
+
+test("observed null record, zero snake-case recovery and one-day reminder are exact equivalents",async()=>{
+ const expected=grafanaIncidentRule(ids);
+ for(const variant of ["record","keep_firing_for","reminder","combined","both-zero-aliases"]){
+  const r=structuredClone(expected);
+  if(["record","combined"].includes(variant))r.record=null;
+  if(["keep_firing_for","combined","both-zero-aliases"].includes(variant))r.keep_firing_for="0s";
+  if(variant==="both-zero-aliases")r.keepFiringFor="0s";
+  if(["reminder","combined"].includes(variant))r.notification_settings.repeat_interval="1d";
+  const before=structuredClone(r);assert.equal(ruleContractMatches(r,expected),true,variant);assert.deepEqual(r,before);
+  const f=fixture({rules:[r]}),snapshot=await collect(f),report=readinessReport(snapshot,held,{now});
+  assert.equal(snapshot.rules.existing,"paused-match",variant);assert.equal(report.codePlanReady,true,variant);
+  assert.equal(report.activationReady,false);assert.equal(report.pausedRule.isPaused,true);assert.equal(f.calls.length,5);
+ }
+});
+
+test("provider compatibility never hides recording, recovery, reminder or other behavioral drift",async(t)=>{
+ const mutations={
+  ...Object.fromEntries([false,0,"",[],{},true].map((v,i)=>["record-"+i,r=>{r.record=v;}])),
+  ...Object.fromEntries(["1s","10m","0m",0,null,false,{}].map((v,i)=>["recovery-"+i,r=>{r.keep_firing_for=v;}])),
+  ...Object.fromEntries(["1h","23h","25h","1d1s","0d","1D",1,null].map((v,i)=>["reminder-"+i,r=>{r.notification_settings.repeat_interval=v;}])),
+  conflictingAliases:r=>{r.keepFiringFor="10m";r.keep_firing_for="0s";},
+  reverseConflict:r=>{r.keepFiringFor="0s";r.keep_firing_for="10m";},
+  active:r=>{r.isPaused=false;},
+  unknownRoot:r=>{r.futureBehavior=true;},
+  unknownRouting:r=>{r.notification_settings.futureBehavior=true;},
+  unknownQuery:r=>{r.data[0].futureBehavior=true;},
+  changedQuery:r=>{r.data[0].model.expr="probe_success";},
+  changedReceiver:r=>{r.notification_settings.receiver="nwplus-slack";},
+ };
+ for(const [name,mutate] of Object.entries(mutations))await t.test(name,async()=>{
+  const f=fixture(),r=structuredClone(f.rule);r.record=null;r.keep_firing_for="0s";r.notification_settings.repeat_interval="1d";
+  mutate(r);assert.equal(ruleContractMatches(r,f.rule),false,name);f.values.rules=[r];
+  const report=readinessReport(await collect(f),held,{now});assert.equal(report.codePlanReady,false,name);
+  assert.equal(report.pausedRule,null,name);assert.equal(report.activationReady,false,name);
+ });
+});
+
+
+test("undefined own-properties remain invalid for the direct matcher, not invented provider JSON",()=>{
+ const expected=grafanaIncidentRule(ids);
+ for(const key of ["record","keep_firing_for"]){
+  const actual=structuredClone(expected);actual[key]=undefined;
+  assert.equal(ruleContractMatches(actual,expected),false,key);
+  assert.equal(Object.hasOwn(JSON.parse(JSON.stringify(actual)),key),false);
+ }
+});
