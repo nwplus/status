@@ -98,3 +98,74 @@ test("malformed receiver/query inventories never prove absence, and extra rule m
  const expected=grafanaIncidentRule(ids);
  for(const key of ["labels","annotations"]){const r=structuredClone(expected);r[key].unexpected="PRIVATE_EXTRA_METADATA";assert.equal(ruleContractMatches(r,expected),false);}
 });
+
+test("behavior-bearing rule mutations are drift, never a paused proposal",async(t)=>{
+ const mutations={
+  mute_time_intervals:r=>{r.notification_settings.mute_time_intervals=["always"];},
+  active_time_intervals:r=>{r.notification_settings.active_time_intervals=["office-hours"];},
+  keepFiringFor:r=>{r.keepFiringFor="10m";},
+  prometheusRange:r=>{r.data[0].relativeTimeRange={from:60,to:0};},
+  expressionRange:r=>{r.data[1].relativeTimeRange={from:60,to:0};},
+  unknownRootBehavior:r=>{r.futureBehavior=true;},
+  unknownRoutingBehavior:r=>{r.notification_settings.futureBehavior=true;},
+  unknownQueryBehavior:r=>{r.data[0].futureBehavior=true;},
+ };
+ for(const [name,mutate] of Object.entries(mutations))await t.test(name,async()=>{
+  const f=fixture();const r=structuredClone(f.rule);mutate(r);f.values.rules=[r];
+  assert.equal(ruleContractMatches(r,f.rule),false);
+  const snapshot=await collect(f),report=readinessReport(snapshot,held,{now});
+  assert.equal(snapshot.rules.existing,"paused-drift");assert.equal(report.codePlanReady,false);assert.equal(report.pausedRule,null);assert.equal(report.activationReady,false);
+ });
+});
+test("non-inspectable other rules make direct-reference coverage unknown",async(t)=>{
+ const queries={
+  numericExpr:[{refId:"A",datasourceUid:ids.datasourceUid,model:{expr:123}}],
+  emptyModel:[{refId:"A",datasourceUid:ids.datasourceUid,model:{}}],
+  emptyData:[],
+  numericExpression:[{refId:"B",datasourceUid:"__expr__",model:{type:"math",expression:123}}],
+  missingExpression:[{refId:"B",datasourceUid:"__expr__",model:{type:"math"}}],
+ };
+ for(const [name,data] of Object.entries(queries))await t.test(name,async()=>{
+  const snapshot=await collect(fixture({rules:[{uid:"another-rule",data}]})),report=readinessReport(snapshot,held,{now});
+  assert.equal(snapshot.rules.enumerationComplete,false);assert.equal(snapshot.rules.otherDirectMetricReferences,null);assert.equal(snapshot.rules.existing,"unknown");
+  assert.equal(report.codePlanReady,false);assert.equal(report.pausedRule,null);assert.equal(report.activationReady,false);
+ });
+});
+test("report normalizes parseable timestamps instead of echoing trailing private text",async()=>{
+ const snapshot=await collect(fixture());const observedAt=new Date(now).toUTCString()+" (PRIVATE_OFFLINE_SENTINEL)";
+ assert.equal(Date.parse(observedAt),now);
+ const report=readinessReport({...snapshot,observedAt},held,{now});
+ assert.equal(report.observedAt,new Date(now).toISOString());assert.equal(report.activationReady,false);assert.ok(!JSON.stringify(report).includes("PRIVATE_OFFLINE_SENTINEL"));
+});
+test("actual offline CLI never prints private text attached to a parseable date",async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"incident-preflight-date-"));
+ try{
+  const snapshot=await collect(fixture());snapshot.observedAt=new Date().toUTCString()+" (PRIVATE_OFFLINE_SENTINEL)";
+  const file=join(dir,"snapshot.json");await writeFile(file,JSON.stringify(snapshot));
+  const r=spawnSync(process.execPath,["scripts/preflight-incidents.mjs","--offline",file],{encoding:"utf8",timeout:10000});
+  assert.equal(r.status,0,r.stderr);assert.ok(!(r.stdout+r.stderr).includes("PRIVATE_OFFLINE_SENTINEL"));
+  assert.equal(JSON.parse(r.stdout).report.observedAt,new Date(Date.parse(snapshot.observedAt)).toISOString());
+  assert.equal(JSON.parse(r.stdout).report.activationReady,false);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test("only explicit harmless provider metadata and known omitted defaults are normalized",async()=>{
+ const f=fixture(),r=structuredClone(f.rule);
+ Object.assign(r,{id:42,updated:"2026-12-09T22:00:00Z",provenance:"api",keepFiringFor:"0s"});
+ Object.assign(r.notification_settings,{mute_time_intervals:[],active_time_intervals:[]});
+ r.notification_settings.group_by.reverse();r.data.reverse();for(const q of r.data)q.queryType="";
+ assert.equal(ruleContractMatches(r,f.rule),true);f.values.rules=[r];
+ const report=readinessReport(await collect(f),held,{now});assert.equal(report.codePlanReady,true);assert.equal(report.pausedRule.isPaused,true);assert.equal(report.activationReady,false);
+ for(const bad of [null,0,"0m"]){const x=structuredClone(f.rule);x.keepFiringFor=bad;assert.equal(ruleContractMatches(x,f.rule),false);}
+ const missing=structuredClone(f.rule);delete missing.data[1].relativeTimeRange;assert.equal(ruleContractMatches(missing,f.rule),false);
+ const unknown=structuredClone(f.rule);unknown.data[0].model.futureBehavior=true;assert.equal(ruleContractMatches(unknown,f.rule),false);
+ const metadata=structuredClone(f.rule);metadata.providerMetadata={anything:true};assert.equal(ruleContractMatches(metadata,f.rule),false);
+});
+test("valid direct/expression queries are inspected while unsupported datasources/types remain incomplete",async()=>{
+ const f=fixture(),other=structuredClone(f.rule);other.uid="other-rule";other.data[0].model.expr="probe_success";
+ f.values.rules=[other];let snapshot=await collect(f);assert.equal(snapshot.rules.enumerationComplete,true);assert.equal(snapshot.rules.otherDirectMetricReferences,0);
+ for(const type of ["math","reduce","threshold","resample"]){other.data[1].model.type=type;snapshot=await collect(f);assert.equal(snapshot.rules.enumerationComplete,true,type);}
+ other.data[0].model.expr=f.rule.data[0].model.expr;snapshot=await collect(f);assert.equal(snapshot.rules.otherDirectMetricReferences,1);assert.equal(readinessReport(snapshot,held,{now}).pausedRule,null);
+ other.data[0].datasourceUid="unverified-source";snapshot=await collect(f);assert.equal(snapshot.rules.enumerationComplete,false);assert.equal(snapshot.rules.otherDirectMetricReferences,null);
+ other.data[0].datasourceUid=ids.datasourceUid;other.data[1].model.type="unknown-expression-type";snapshot=await collect(f);assert.equal(snapshot.rules.enumerationComplete,false);
+});

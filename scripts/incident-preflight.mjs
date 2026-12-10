@@ -3,18 +3,59 @@ const METRIC = "nwplus_status_server_incident_active";
 const ORIGINS = new Set(["https://nwplus.grafana.net", "https://grafana.nwplus.io"]);
 const uid = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(v);
 const integer = (v) => Number.isSafeInteger(v) && v >= 0;
-const sameSet = (a, b) => Array.isArray(a) && a.length === b.length && [...a].sort().join() === [...b].sort().join();
+const record = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const text = (v) => typeof v === "string" && v.trim().length > 0;
+const expressionTypes = new Set(["math", "reduce", "threshold", "resample"]);
+function inspectableQuery(q, datasourceUid) {
+  if (!record(q) || !text(q.refId) || !text(q.datasourceUid) || !record(q.model)) return false;
+  for (const key of ["expr", "expression"]) if (Object.hasOwn(q.model, key) && !text(q.model[key])) return false;
+  return ["__expr__", "-100"].includes(q.datasourceUid)
+    ? expressionTypes.has(q.model.type) && text(q.model.expression)
+    : q.datasourceUid === datasourceUid && text(q.model.expr);
+}
+function inspectableRule(r, datasourceUid) {
+  return record(r) && text(r.uid) && Array.isArray(r.data) && r.data.length > 0 &&
+    r.data.every((q) => inspectableQuery(q, datasourceUid)) && new Set(r.data.map((q) => q.refId)).size === r.data.length;
+}
+function sameValue(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+  if (!record(a) || !record(b)) return false;
+  const ak = Object.keys(a).sort(), bk = Object.keys(b).sort();
+  return sameValue(ak, bk) && ak.every((key) => sameValue(a[key], b[key]));
+}
+function effectiveRule(value, datasourceUid) {
+  if (!inspectableRule(value, datasourceUid) || !record(value.notification_settings)) return null;
+  const r = structuredClone(value);
+  // These are the only ignored provider fields; none affects evaluation or notification behavior.
+  const metadata = {
+    id: (v) => Number.isSafeInteger(v) && v > 0,
+    updated: (v) => typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(v) && Number.isFinite(Date.parse(v)),
+    provenance: (v) => ["", "api", "file"].includes(v),
+  };
+  for (const [key, valid] of Object.entries(metadata)) if (Object.hasOwn(r, key)) {if (!valid(r[key])) return null; delete r[key];}
+  // Explicit zero/empty defaults are equivalent to omission. Non-default or unknown fields remain and drift.
+  if (r.keepFiringFor === "0s") delete r.keepFiringFor;
+  for (const key of ["mute_time_intervals", "active_time_intervals"]) if (Object.hasOwn(r.notification_settings, key)) {
+    if (!Array.isArray(r.notification_settings[key]) || !r.notification_settings[key].every(text)) return null;
+    if (r.notification_settings[key].length === 0) delete r.notification_settings[key];
+  }
+  const group = r.notification_settings.group_by;
+  if (!Array.isArray(group) || !group.every(text) || new Set(group).size !== group.length) return null;
+  r.notification_settings.group_by = [...group].sort();
+  for (const q of r.data) {
+    // Do not infer missing ranges, even for expressions. Query identity order itself is immaterial.
+    if (!record(q.relativeTimeRange) || !integer(q.relativeTimeRange.from) || !integer(q.relativeTimeRange.to)) return null;
+    if (q.queryType === "") delete q.queryType;
+  }
+  r.data.sort((a, b) => a.refId.localeCompare(b.refId));
+  return r;
+}
 export function ruleContractMatches(actual, expected) {
-  if (!actual || !Array.isArray(actual.data) || actual.data.length !== 2) return false;
-  const a = actual.data.find((q) => q.refId === "A"), b = actual.data.find((q) => q.refId === "B"), n = actual.notification_settings;
-  return actual.title === expected.title && actual.isPaused === true && actual.ruleGroup === expected.ruleGroup && actual.uid === expected.uid && actual.orgID === expected.orgID && actual.folderUID === expected.folderUID &&
-    actual.condition === "B" && actual.for === "0s" && actual.noDataState === "KeepLast" && actual.execErrState === "KeepLast" &&
-    a?.datasourceUid === expected.data[0].datasourceUid && a.model?.expr === expected.data[0].model.expr && a.model.instant === true && a.model.range === false &&
-    b?.datasourceUid === "__expr__" && b.model?.type === "math" && b.model.expression === "$A > 0" &&
-    n?.receiver === "nwplus-slack" && sameSet(n.group_by, expected.notification_settings.group_by) &&
-    ["group_wait", "group_interval", "repeat_interval"].every((k) => n[k] === expected.notification_settings[k]) &&
-    sameSet(Object.keys(actual.labels || {}), Object.keys(expected.labels)) && Object.entries(expected.labels).every(([key, value]) => actual.labels?.[key] === value) &&
-    sameSet(Object.keys(actual.annotations || {}), Object.keys(expected.annotations)) && Object.entries(expected.annotations).every(([key, value]) => actual.annotations?.[key] === value);
+  if (!Array.isArray(expected?.data)) return false;
+  const datasourceUid = expected.data.find((q) => q?.refId === "A")?.datasourceUid;
+  const a = effectiveRule(actual, datasourceUid), b = effectiveRule(expected, datasourceUid);
+  return a !== null && b !== null && sameValue(a, b);
 }
 function projectProvider(org, datasource, folder, receivers, rules, requested) {
   const orgID = Number.isSafeInteger(org?.id) && org.id > 0 && org.id === requested.orgID ? org.id : null;
@@ -27,7 +68,7 @@ function projectProvider(org, datasource, folder, receivers, rules, requested) {
   const destination = receiver?.settings?.recipient;
   const destinationKnown = typeof destination === "string" && /^(#)?team-dev-alerts$/.test(destination);
   const expected = orgID && validDatasource && validFolder ? grafanaIncidentRule({folderUid: requested.folderUid, datasourceUid: requested.datasourceUid, orgID}) : null;
-  const completeRules = Array.isArray(rules) && rules.length <= 200 && rules.every((r) => r && typeof r.uid === "string" && Array.isArray(r.data) && r.data.every((q) => q && q.model && typeof q.model === "object" && !Array.isArray(q.model)));
+  const completeRules = Array.isArray(rules) && rules.length <= 200 && rules.every((r) => inspectableRule(r, validDatasource ? requested.datasourceUid : null));
   const existing = completeRules ? rules.filter((r) => r.uid === "nwplus-server-incidents") : [];
   const otherReferences = completeRules ? rules.filter((r) => r.uid !== "nwplus-server-incidents" && r.data.some((q) => [q.model.expr, q.model.expression].some((s) => typeof s === "string" && s.includes(METRIC)))).length : null;
   return {
@@ -84,7 +125,8 @@ export async function collectGrafanaReadiness({origin, token, orgID, folderUid, 
 export function readinessReport(snapshot, settings, {now = Date.now(), mode = "offline"} = {}) {
   if (!snapshot || snapshot.version !== 1 || !["offline", "read-only"].includes(mode)) throw new Error("Invalid sanitized readiness snapshot");
   const checks = [], add = (id, state) => checks.push({id, state});
-  const age = now - Date.parse(snapshot.observedAt);
+  const observed = typeof snapshot.observedAt === "string" ? Date.parse(snapshot.observedAt) : NaN;
+  const age = now - observed;
   const fresh = Number.isFinite(age) && age >= 0 && age <= 3600000;
   add("evidence-fresh", fresh ? "pass" : "unknown");
   add("checked-in-activation-held", settings?.enabled === false && settings.notifications?.enabled === false && Array.isArray(settings.serverSiteSlugs) && settings.serverSiteSlugs.length === 0 ? "pass" : "blocked");
@@ -99,7 +141,7 @@ export function readinessReport(snapshot, settings, {now = Date.now(), mode = "o
   const safeExisting = ["absent", "paused-match"].includes(rules.existing);
   add("existing-rule-safe-for-review", safeExisting ? "pass" : ["active", "ambiguous", "paused-drift"].includes(rules.existing) ? "blocked" : "unknown");
   const planReady = checks.every((c) => c.state === "pass");
-  return {version: 1, evidenceMode: mode, observedAt: fresh ? snapshot.observedAt : null,
+  return {version: 1, evidenceMode: mode, observedAt: fresh ? new Date(observed).toISOString() : null,
     requests: integer(snapshot.requests) && snapshot.requests <= 5 ? snapshot.requests : null,
     checks, codePlanReady: planReady, activationReady: false,
     pausedRule: planReady ? grafanaIncidentRule({folderUid: snapshot.folderUid, datasourceUid: snapshot.datasourceUid, orgID: snapshot.orgID}) : null,

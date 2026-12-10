@@ -375,6 +375,33 @@ rules or external routing duplicates. An existing active, drifted or ambiguous
 rule produces no overwrite plan. A missing rule is an expected pre-provisioning
 state; a matching paused rule can be reviewed without changing it.
 
+The paused-rule matcher compares the full effective contract, including both
+query `relativeTimeRange` objects, recovery settings and notification timing.
+Only root provider metadata `id` (positive integer), `updated` (UTC timestamp)
+and `provenance` (empty, `api` or `file`) is ignored, with type/value validation.
+Known omitted defaults are deliberately limited to `keepFiringFor: "0s"`, empty
+`mute_time_intervals`/`active_time_intervals`, and empty query `queryType`.
+Nonempty intervals, nonzero recovery duration and all unexpected fields remain
+part of comparison and therefore drift. No broad JSON-field dropping is used.
+Query ranges must be explicit, even for expression queries; missing ranges are
+not inferred as zero. Query order by refID and group-by set order are immaterial.
+
+Inventory completeness requires each returned rule to have nonempty data,
+unique nonempty query references, a datasource identity and an inspectable model.
+Literal nonempty `expr` strings are inspected only for the independently verified
+Prometheus datasource UID. Expression datasource IDs `__expr__` and legacy
+`-100` require a nonempty string `expression` and known `math`, `reduce`,
+`threshold` or `resample` type. Empty models/data, numeric query text, unsupported
+query/datasource forms and missing expression text make coverage unknown, not
+unrelated/no-duplicate. This remains a DIRECT literal-reference audit, not a
+claim about expression execution, transitive recording rules or external routes.
+
+Report observation times are re-emitted as canonical UTC ISO timestamps derived
+from the parsed instant, never the original input string. Parseable RFC comments
+or other discarded date text cannot escape via `observedAt`; stale, future and
+invalid times still fail the freshness gate. Offline CLI output uses this same
+projection rather than returning the source snapshot.
+
 Output distinguishes `codePlanReady` from `activationReady`, which is ALWAYS
 false in this tool. When fresh, complete evidence passes, `pausedRule` is the
 real paused provisioning body from the existing builder. Even a successful
