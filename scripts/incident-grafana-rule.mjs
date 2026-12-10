@@ -1,3 +1,5 @@
+export const INCIDENT_CONTACT_POINT = Object.freeze({uid: "nwplus-slack", name: "nwPlus dev alerts"});
+
 // Provisioning API rule body. Construction is local; this module performs no provider writes.
 export function grafanaIncidentRule({folderUid, datasourceUid, orgID}) {
   if (![folderUid, datasourceUid].every((v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(v)) || !Number.isSafeInteger(orgID) || orgID < 1) throw new Error("Verified Grafana folder, datasource and organization required");
@@ -10,6 +12,6 @@ export function grafanaIncidentRule({folderUid, datasourceUid, orgID}) {
     ],
     labels: {environment: "production", severity: "warning", incident_source: "trusted-server"},
     annotations: {summary: "Sustained server errors for {{ $labels.service }}", description: "A trusted server-error incident is under investigation. See the public status page and canonical issue.", runbook_url: "https://github.com/nwplus/status/blob/main/INCIDENTS.md", status_url: "https://status.nwplus.io"},
-    notification_settings: {receiver: "nwplus-slack", group_by: ["alertname", "grafana_folder", "service", "environment"], group_wait: "30s", group_interval: "5m", repeat_interval: "24h"},
+    notification_settings: {receiver: INCIDENT_CONTACT_POINT.name, group_by: ["alertname", "grafana_folder", "service", "environment"], group_wait: "30s", group_interval: "5m", repeat_interval: "24h"},
   };
 }

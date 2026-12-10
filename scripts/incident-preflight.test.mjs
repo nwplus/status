@@ -10,7 +10,7 @@ const now=Date.parse("2026-12-09T22:00:00.000Z"), ids={folderUid:"operations",da
 const held={enabled:false,notifications:{enabled:false},serverSiteSlugs:[]};
 function fixture(patch={}) {
  const rule=grafanaIncidentRule(ids);
- const values={org:{id:1,name:"PRIVATE_ORG_SENTINEL"},datasource:{uid:ids.datasourceUid,type:"prometheus",orgId:1,url:"https://PRIVATE_DATA_SOURCE_SENTINEL.invalid",basicAuthUser:"PRIVATE_USER_SENTINEL"},folder:{uid:ids.folderUid,title:"PRIVATE_FOLDER_SENTINEL"},receivers:[{name:"nwplus-slack",type:"slack",disableResolveMessage:false,settings:{recipient:"#team-dev-alerts",url:"https://hooks.slack.com/PRIVATE_WEBHOOK_SENTINEL",token:"PRIVATE_TOKEN_SENTINEL"}}],rules:[],...patch};
+ const values={org:{id:1,name:"PRIVATE_ORG_SENTINEL"},datasource:{uid:ids.datasourceUid,type:"prometheus",orgId:1,url:"https://PRIVATE_DATA_SOURCE_SENTINEL.invalid",basicAuthUser:"PRIVATE_USER_SENTINEL"},folder:{uid:ids.folderUid,title:"PRIVATE_FOLDER_SENTINEL"},receivers:[{uid:"nwplus-slack",name:"nwPlus dev alerts",type:"slack",disableResolveMessage:false,settings:{recipient:"#team-dev-alerts",url:"https://hooks.slack.com/PRIVATE_WEBHOOK_SENTINEL",token:"PRIVATE_TOKEN_SENTINEL"}}],rules:[],...patch};
  const calls=[];
  const fetchImpl=async(url,options)=>{
   calls.push({url,options});const p=new URL(url).pathname;
@@ -24,7 +24,7 @@ test("collector is exactly five fixed GETs, no redirects, no secret/private prov
  const f=fixture(),snapshot=await collect(f),report=readinessReport(snapshot,held,{now,mode:"read-only"});
  assert.equal(f.calls.length,5);for(const c of f.calls){assert.equal(c.options.method,"GET");assert.equal(c.options.redirect,"error");assert.equal(new URL(c.url).origin,"https://nwplus.grafana.net");}
  const text=JSON.stringify({snapshot,report});for(const marker of ["PRIVATE_ORG_SENTINEL","PRIVATE_DATA_SOURCE_SENTINEL","PRIVATE_USER_SENTINEL","PRIVATE_FOLDER_SENTINEL","PRIVATE_WEBHOOK_SENTINEL","PRIVATE_TOKEN_SENTINEL","PRIVATE_READ_TOKEN_SENTINEL"])assert.ok(!text.includes(marker));
- assert.equal(report.codePlanReady,true);assert.equal(report.activationReady,false);assert.equal(report.pausedRule.isPaused,true);assert.equal(report.pausedRule.notification_settings.receiver,"nwplus-slack");assert.equal(snapshot.rules.existing,"absent");
+ assert.equal(report.codePlanReady,true);assert.equal(report.activationReady,false);assert.equal(report.pausedRule.isPaused,true);assert.equal(report.pausedRule.notification_settings.receiver,"nwPlus dev alerts");assert.equal(snapshot.rules.existing,"absent");
 });
 test("paused matching rule is accepted but live, drifted, ambiguous and duplicate rules never get an overwrite plan",async()=>{
  for(const kind of ["paused","active","drift","duplicate","ambiguous"]){const f=fixture();let r=structuredClone(f.rule);if(kind==="active")r.isPaused=false;if(kind==="drift")r.noDataState="OK";
@@ -168,4 +168,58 @@ test("valid direct/expression queries are inspected while unsupported datasource
  other.data[0].model.expr=f.rule.data[0].model.expr;snapshot=await collect(f);assert.equal(snapshot.rules.otherDirectMetricReferences,1);assert.equal(readinessReport(snapshot,held,{now}).pausedRule,null);
  other.data[0].datasourceUid="unverified-source";snapshot=await collect(f);assert.equal(snapshot.rules.enumerationComplete,false);assert.equal(snapshot.rules.otherDirectMetricReferences,null);
  other.data[0].datasourceUid=ids.datasourceUid;other.data[1].model.type="unknown-expression-type";snapshot=await collect(f);assert.equal(snapshot.rules.enumerationComplete,false);
+});
+
+
+test("contact-point UID and routing name are distinct pinned identities",async()=>{
+ const f=fixture(),snapshot=await collect(f),report=readinessReport(snapshot,held,{now});
+ assert.equal(snapshot.receiver.identityVerified,true);
+ assert.equal(snapshot.receiver.count,1);
+ assert.equal(report.codePlanReady,true);
+ assert.equal(report.pausedRule.notification_settings.receiver,"nwPlus dev alerts");
+ assert.notEqual(report.pausedRule.notification_settings.receiver,f.values.receivers[0].uid);
+ assert.equal(report.activationReady,false);
+ // An old snapshot cannot acquire identity evidence merely by being re-read.
+ delete snapshot.receiver.identityVerified;
+ const old=readinessReport(snapshot,held,{now});
+ assert.equal(old.codePlanReady,false);assert.equal(old.pausedRule,null);
+ assert.equal(old.checks.find(c=>c.id==="receiver-identity-and-name").state,"unknown");
+});
+
+test("renamed, replaced, duplicate and ambiguous contact points never produce a rule",async(t)=>{
+ const mutations={
+  renamed:r=>{r[0].name="renamed alerts";},
+  uidAsName:r=>{r[0].name="nwplus-slack";},
+  replacedUid:r=>{r[0].uid="replacement";},
+  missingUid:r=>{delete r[0].uid;},
+  missingName:r=>{delete r[0].name;},
+  duplicateUid:r=>{r.push({...structuredClone(r[0]),name:"other alerts"});},
+  sharedName:r=>{r.push({...structuredClone(r[0]),uid:"other-slack"});},
+  sharedNameNonSlack:r=>{r.push({...structuredClone(r[0]),uid:"other-email",type:"email"});},
+  splitIdentity:r=>{const other={...structuredClone(r[0]),uid:"replacement"};r[0].name="renamed alerts";r.push(other);},
+  absent:r=>{r.length=0;},
+  malformedUnrelated:r=>{r.push({uid:"other",name:"uninspectable"});},
+  oversized:r=>{for(let i=1;i<=200;i++)r.push({...structuredClone(r[0]),uid:"other-"+i,name:"other "+i});},
+ };
+ for(const [name,mutate] of Object.entries(mutations))await t.test(name,async()=>{
+  const f=fixture();mutate(f.values.receivers);
+  const snapshot=await collect(f),report=readinessReport(snapshot,held,{now});
+  assert.notEqual(snapshot.receiver.identityVerified,true);
+  assert.equal(report.codePlanReady,false);assert.equal(report.pausedRule,null);assert.equal(report.activationReady,false);
+ });
+});
+
+test("unrelated valid contact points do not alias the pinned routing name",async()=>{
+ const f=fixture();f.values.receivers.push({uid:"unrelated",name:"other alerts",type:"email"});
+ assert.equal(readinessReport(await collect(f),held,{now}).codePlanReady,true);
+});
+
+test("legacy UID receiver and renamed or unknown rule routing remain drift",async(t)=>{
+ for(const receiver of ["nwplus-slack","renamed alerts","unknown alerts"])await t.test(receiver,async()=>{
+  const f=fixture(),rule=structuredClone(f.rule);rule.notification_settings.receiver=receiver;f.values.rules=[rule];
+  assert.equal(ruleContractMatches(rule,f.rule),false);
+  const snapshot=await collect(f),report=readinessReport(snapshot,held,{now});
+  assert.equal(snapshot.rules.existing,"paused-drift");assert.equal(report.codePlanReady,false);
+  assert.equal(report.pausedRule,null);assert.equal(report.activationReady,false);
+ });
 });

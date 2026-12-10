@@ -244,7 +244,8 @@ operational failures visible rather than promise fail-proof alert delivery.
 `scripts/incident-grafana-rule.mjs` constructs a real **paused** provisioning rule
 body from verified folder, datasource and organization IDs. It queries this
 gauge, retains state on query/no-data errors, and uses the existing
-`nwplus-slack` contact point, which the operational runbook maps to nwSentinel in
+contact point with UID `nwplus-slack` and name `nwPlus dev alerts`. Grafana
+receiver references use that exact name, not its UID. The operational runbook maps it to nwSentinel in
 `#team-dev-alerts`. The proposed grouping is per service/environment, with a
 30-second group wait, five-minute group interval and 24-hour intentional reminder.
 Retries refresh a stable Grafana alert identity rather than posting Slack
@@ -366,9 +367,17 @@ booleans/counts, fixed status enums and observation time. It does not retain
 organization/folder names, datasource URLs/users, webhook URLs/tokens, private
 annotations, arbitrary query text, raw error bodies or credential values.
 
-The checks require exactly one existing `nwplus-slack` Slack receiver, destination
-`#team-dev-alerts` (channel IDs require separate mapping verification), and an
-explicit enabled resolved-message setting. A matching name alone is not proof.
+The checks pin the contact-point UID `nwplus-slack` AND exact name
+`nwPlus dev alerts`, require Slack type, destination `#team-dev-alerts` (channel
+IDs require separate mapping verification), and an explicit enabled
+resolved-message setting. Every inventory row must expose a valid UID and
+nonempty name/type. Exactly one row may match either the pinned UID or name;
+a renamed UID, replaced UID, duplicate UID or shared routing name blocks the
+plan, even if the destination looks correct. Rename/replacement requires a new
+independent identity/destination review, not automatic name discovery. The rule
+uses the pinned name because Grafana routes by receiver name. Sanitized snapshots
+now include `receiver.identityVerified`; older snapshots missing that evidence
+remain unknown and must be recollected, not upgraded by hand.
 They check returned rule definitions for other DIRECT references to the fixed
 incident gauge; this does not establish the absence of transitive recording
 rules or external routing duplicates. An existing active, drifted or ambiguous

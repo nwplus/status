@@ -1,4 +1,4 @@
-import { grafanaIncidentRule } from "./incident-grafana-rule.mjs";
+import { grafanaIncidentRule, INCIDENT_CONTACT_POINT } from "./incident-grafana-rule.mjs";
 const METRIC = "nwplus_status_server_incident_active";
 const ORIGINS = new Set(["https://nwplus.grafana.net", "https://grafana.nwplus.io"]);
 const uid = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(v);
@@ -62,9 +62,11 @@ function projectProvider(org, datasource, folder, receivers, rules, requested) {
   const validDatasource = datasource?.uid === requested.datasourceUid && datasource.type === "prometheus" &&
     (datasource.orgId === undefined || datasource.orgId === orgID);
   const validFolder = folder?.uid === requested.folderUid;
-  const completeReceivers = Array.isArray(receivers) && receivers.length <= 200 && receivers.every((r) => r && typeof r === "object" && !Array.isArray(r) && typeof r.name === "string" && typeof r.type === "string");
-  const matching = completeReceivers ? receivers.filter((r) => r?.name === "nwplus-slack") : null;
+  const completeReceivers = Array.isArray(receivers) && receivers.length <= 200 && receivers.every((r) => record(r) && uid(r.uid) && text(r.name) && text(r.type));
+  const matching = completeReceivers ? receivers.filter((r) => r.uid === INCIDENT_CONTACT_POINT.uid || r.name === INCIDENT_CONTACT_POINT.name) : null;
   const receiver = matching?.length === 1 ? matching[0] : null;
+  // Grafana routes by name, so neither a renamed UID nor another receiver sharing the name is safe.
+  const identityVerified = completeReceivers ? receiver !== null && receiver.uid === INCIDENT_CONTACT_POINT.uid && receiver.name === INCIDENT_CONTACT_POINT.name : null;
   const destination = receiver?.settings?.recipient;
   const destinationKnown = typeof destination === "string" && /^(#)?team-dev-alerts$/.test(destination);
   const expected = orgID && validDatasource && validFolder ? grafanaIncidentRule({folderUid: requested.folderUid, datasourceUid: requested.datasourceUid, orgID}) : null;
@@ -73,7 +75,7 @@ function projectProvider(org, datasource, folder, receivers, rules, requested) {
   const otherReferences = completeRules ? rules.filter((r) => r.uid !== "nwplus-server-incidents" && r.data.some((q) => [q.model.expr, q.model.expression].some((s) => typeof s === "string" && s.includes(METRIC)))).length : null;
   return {
     orgID, folderUid: validFolder ? requested.folderUid : null, datasourceUid: validDatasource ? requested.datasourceUid : null,
-    receiver: {count: matching?.length ?? null, slack: receiver ? receiver.type === "slack" : null,
+    receiver: {identityVerified, count: matching?.length ?? null, slack: receiver ? receiver.type === "slack" : null,
       destinationVerified: typeof destination !== "string" ? null : destinationKnown ? true : /^C[A-Z0-9]+$/.test(destination) ? null : false,
       resolvedMessages: typeof receiver?.disableResolveMessage === "boolean" ? !receiver.disableResolveMessage : null},
     rules: {enumerationComplete: completeRules, otherDirectMetricReferences: otherReferences,
@@ -133,6 +135,7 @@ export function readinessReport(snapshot, settings, {now = Date.now(), mode = "o
   const ids = Number.isSafeInteger(snapshot.orgID) && snapshot.orgID > 0 && uid(snapshot.folderUid) && uid(snapshot.datasourceUid);
   add("grafana-identifiers", ids ? "pass" : "unknown");
   const r = snapshot.receiver || {};
+  add("receiver-identity-and-name", r.identityVerified === true ? "pass" : r.identityVerified === false ? "blocked" : "unknown");
   add("one-existing-slack-receiver", r.count === 1 && r.slack === true ? "pass" : r.count === null || r.count === undefined ? "unknown" : "blocked");
   add("destination-team-dev-alerts", r.destinationVerified === true ? "pass" : r.destinationVerified === false ? "blocked" : "unknown");
   add("resolved-messages-enabled", r.resolvedMessages === true ? "pass" : r.resolvedMessages === false ? "blocked" : "unknown");

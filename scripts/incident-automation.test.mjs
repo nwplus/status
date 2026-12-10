@@ -156,7 +156,7 @@ test("state writes use a fresh tree and non-force ref CAS, preserving unrelated 
  assert.deepEqual(calls[0].opt.body.tree.map(x=>x.path),["state.json"]);assert.deepEqual(calls[1].opt.body.parents,["old"]);assert.deepEqual(calls[2].opt.body,{sha:"new",force:false});assert.ok(calls[2].path.endsWith("incident-state"));
 });
 test("Grafana rule is paused, per-service, keep-last and uses only the existing receiver",()=>{
- const r=grafanaIncidentRule({folderUid:"verified-folder",datasourceUid:"grafanacloud-prom",orgID:1});assert.equal(r.isPaused,true);assert.equal(r.notification_settings.receiver,"nwplus-slack");assert.equal(r.noDataState,"KeepLast");assert.equal(r.execErrState,"KeepLast");assert.ok(r.data[0].model.expr.includes("last_over_time(nwplus_status_server_incident_active"));assert.ok(r.notification_settings.group_by.includes("service"));assert.throws(()=>grafanaIncidentRule({}));
+ const r=grafanaIncidentRule({folderUid:"verified-folder",datasourceUid:"grafanacloud-prom",orgID:1});assert.equal(r.isPaused,true);assert.equal(r.notification_settings.receiver,"nwPlus dev alerts");assert.equal(r.noDataState,"KeepLast");assert.equal(r.execErrState,"KeepLast");assert.ok(r.data[0].model.expr.includes("last_over_time(nwplus_status_server_incident_active"));assert.ok(r.notification_settings.group_by.includes("service"));assert.throws(()=>grafanaIncidentRule({}));
 });
 
 test("a stale episode cannot be created because another service is current",async()=>{

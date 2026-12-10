@@ -108,7 +108,7 @@ try {
         })),
       };
       const { checkedAt: _checkedAt, sites: _sites, ...manifest } = heartbeat;
-      const periodDays = homeHistoryFixture === "mixed" ? [10 / 1440, 5 / 1440, 0] : homeHistoryFixture === "empty" ? [400] : homeHistoryFixture === "dense" ? [3, ...Array.from({length: 40}, (_, i) => i * 5 / 1440)].reverse() : detailPublication ? [0.25, 0] : graphStatusFixture ? [0.75, 0.5, 0.25, 0] : timeBoundaryFixture ? [1.25, homeLatestLagMs / 86400000] : [400, 45, 12, 3, 0.25];
+      const periodDays = homeHistoryFixture === "mixed" ? [10 / 1440, 5 / 1440, 0] : homeHistoryFixture === "empty" ? [400] : homeHistoryFixture === "dense" ? [3, ...Array.from({length: 40}, (_, i) => i * 5 / 1440)].reverse() : detailPublication ? [0.25, 0] : graphStatusFixture ? [0.75, 0.5, 0.25, 0] : timeBoundaryFixture === "six-hour" ? [0.25] : timeBoundaryFixture ? [1.25, homeLatestLagMs / 86400000] : [400, 45, 12, 3, 0.25];
       const periodBase = detailPublication ? fixtureNow : timeBoundaryFixture || graphStatusFixture ? fixtureNow : publishedAt;
       const times = periodDays.map((days) => new Date(periodBase - days * 86400000).toISOString());
       const chartRows = (make) => Object.fromEntries(config.sites.map(({slug}) => [slug, times.map(make)]));
@@ -427,7 +427,12 @@ try {
       const lastCheck = availability.locator(".availability-segment").last();
       assert.ok(parseFloat(await lastCheck.evaluate((element) => element.style.left)) > 70);
       await lastCheck.focus();
-      assert.match(await availability.locator(".check-detail").textContent(), /Today \d{2}:\d{2} PT: up/);
+      // Six elapsed hours can cross midnight in the site's calendar, not the visitor's.
+      const lastCheckAt = publishedAt - 6 * 3600000;
+      const date = new Intl.DateTimeFormat("en-CA", {timeZone: "America/Vancouver"});
+      const clock = new Intl.DateTimeFormat("en-GB", {timeZone: "America/Vancouver", hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
+      const day = date.format(lastCheckAt) === date.format(fixtureNow) ? "Today" : "Yesterday";
+      assert.equal((await availability.locator(".check-detail").textContent()).trim(), `${day} ${clock.format(lastCheckAt)} PT: up`);
       assert.match(await lastCheck.getAttribute("aria-label"), /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} PT: up/);
       assert.match(await graph.locator(".graph-coverage").textContent(), /selected window: (?:Today|Yesterday|[A-Z][a-z]{2} \d{1,2}) \d{2}:\d{2} PT/);
       assert.match(await graph.locator(".graph-coverage").getAttribute("title"), /Selected window: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} PT/);
@@ -444,6 +449,25 @@ try {
     assert.ok(Date.parse(await graph.getAttribute("data-window-end")) >= fixtureNow);
     assert.match(await graph.locator(".graph-coverage").textContent(), /coverage: .*PT to .*PT/);
     detailPublication = false;
+  }
+  // Literal expectations exercise the rendered formatter independently of the oracle above.
+  // January uses PST even on runtimes whose timezone data predates Vancouver's 2026 change.
+  timeBoundaryFixture = "six-hour";
+  for (const [now, expected, wrongDay] of [
+    ["2026-01-15T07:59:00Z", "Today 17:59 PT: up", "Yesterday"],
+    ["2026-01-15T08:00:00Z", "Yesterday 18:00 PT: up", "Today"],
+    ["2026-01-15T14:00:00Z", "Today 00:00 PT: up", "Yesterday"],
+  ]) {
+    fixtureNow = Date.parse(now);
+    await page.clock.setFixedTime(new Date(fixtureNow));
+    await page.goto(`${origin}${prefix}/history/${config.sites[0].slug}`);
+    await page.reload();
+    const availability = page.locator(".uptime-history");
+    await availability.locator(".availability-segment").last().waitFor();
+    await availability.locator(".availability-segment").last().focus();
+    const detail = (await availability.locator(".check-detail").textContent()).trim();
+    assert.equal(detail, expected, now);
+    assert.doesNotMatch(detail, new RegExp(`^${wrongDay} `), now);
   }
   graphStatusFixture = true;
   timeBoundaryFixture = false;
