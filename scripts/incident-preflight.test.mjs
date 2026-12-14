@@ -80,10 +80,11 @@ test("offline CLI uses the same projection, never echoes arbitrary input and lea
  const dir=await mkdtemp(join(tmpdir(),"incident-preflight-"));
  try{
   const snapshot=await collect(fixture());snapshot.observedAt=new Date().toISOString();snapshot.private="PRIVATE_OFFLINE_SENTINEL";
-  const file=join(dir,"snapshot.json");await writeFile(file,JSON.stringify(snapshot));const before=await readFile("incident-automation.json","utf8");
-  const r=spawnSync(process.execPath,["scripts/preflight-incidents.mjs","--offline",file],{encoding:"utf8",timeout:10000});assert.equal(r.status,0,r.stderr);
-  const out=JSON.parse(r.stdout);assert.equal(out.report.evidenceMode,"offline");assert.equal(out.report.activationReady,false);assert.equal(out.report.pausedRule.isPaused,true);assert.ok(!r.stdout.includes("PRIVATE_OFFLINE_SENTINEL"));assert.equal(await readFile("incident-automation.json","utf8"),before);
-  const bad=spawnSync(process.execPath,["scripts/preflight-incidents.mjs","--apply",file],{encoding:"utf8",timeout:10000});assert.equal(bad.status,1);assert.ok(!bad.stderr.includes("PRIVATE_OFFLINE_SENTINEL"));
+  const file=join(dir,"snapshot.json");await writeFile(file,JSON.stringify(snapshot));await writeFile(join(dir,"incident-automation.json"),JSON.stringify(held));const before=await readFile(join(dir,"incident-automation.json"),"utf8");
+  const cli=join(process.cwd(),"scripts/preflight-incidents.mjs");
+  const r=spawnSync(process.execPath,[cli,"--offline",file],{cwd:dir,encoding:"utf8",timeout:10000});assert.equal(r.status,0,r.stderr);
+  const out=JSON.parse(r.stdout);assert.equal(out.report.evidenceMode,"offline");assert.equal(out.report.activationReady,false);assert.equal(out.report.pausedRule.isPaused,true);assert.ok(!r.stdout.includes("PRIVATE_OFFLINE_SENTINEL"));assert.equal(await readFile(join(dir,"incident-automation.json"),"utf8"),before);
+  const bad=spawnSync(process.execPath,[cli,"--apply",file],{cwd:dir,encoding:"utf8",timeout:10000});assert.equal(bad.status,1);assert.ok(!bad.stderr.includes("PRIVATE_OFFLINE_SENTINEL"));
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
@@ -141,8 +142,9 @@ test("actual offline CLI never prints private text attached to a parseable date"
  const dir=await mkdtemp(join(tmpdir(),"incident-preflight-date-"));
  try{
   const snapshot=await collect(fixture());snapshot.observedAt=new Date().toUTCString()+" (PRIVATE_OFFLINE_SENTINEL)";
-  const file=join(dir,"snapshot.json");await writeFile(file,JSON.stringify(snapshot));
-  const r=spawnSync(process.execPath,["scripts/preflight-incidents.mjs","--offline",file],{encoding:"utf8",timeout:10000});
+  const file=join(dir,"snapshot.json");await writeFile(file,JSON.stringify(snapshot));await writeFile(join(dir,"incident-automation.json"),JSON.stringify(held));
+  const cli=join(process.cwd(),"scripts/preflight-incidents.mjs");
+  const r=spawnSync(process.execPath,[cli,"--offline",file],{cwd:dir,encoding:"utf8",timeout:10000});
   assert.equal(r.status,0,r.stderr);assert.ok(!(r.stdout+r.stderr).includes("PRIVATE_OFFLINE_SENTINEL"));
   assert.equal(JSON.parse(r.stdout).report.observedAt,new Date(Date.parse(snapshot.observedAt)).toISOString());
   assert.equal(JSON.parse(r.stdout).report.activationReady,false);
