@@ -297,8 +297,8 @@ try {
   await page.getByText(/Monitoring updates are delayed/).waitFor();
   assert.equal(await page.locator(".live-status article.up").count(), 0);
   assert.deepEqual(await page.locator(".live-status .status-badge").allTextContents(), config.sites.map(() => "unknown"));
-  assert.equal(await page.locator(".live-status article.unknown").count(), 2);
-  assert.equal(await page.locator(".availability-bar").count(), 2);
+  assert.equal(await page.locator(".live-status article.unknown").count(), config.sites.length);
+  assert.equal(await page.locator(".availability-bar").count(), config.sites.length);
   await page.locator(".history-link").first().click();
   await page.getByRole("heading", { name: "nwHacks website" }).waitFor();
   assert.equal(await page.locator(".tag.unknown").count(), 1);
