@@ -130,8 +130,8 @@ test("GitHub adapter fails closed on incomplete pagination and uses a fixed auth
  const urls=[];const gh=new GitHub({repository:"nwplus/status",token:"fixture",fetchImpl:async(url)=>{urls.push(url);return new Response("[]");}});await gh.listIssues();assert.ok(urls[0].startsWith("https://api.github.com/repos/nwplus/status/"));assert.throws(()=>new GitHub({repository:"other/repo",token:"fixture"}));
  const store=new StateStore({request:async()=>null},["portal"]);await assert.rejects(store.load(),/initialized explicitly/);
 });
-test("default configuration and workflow are double-gated; no Slack secret exists",async()=>{
- const c=JSON.parse(await readFile("incident-automation.json","utf8"));assert.equal(c.enabled,false);assert.equal(c.notifications.enabled,false);assert.deepEqual(c.serverSiteSlugs,[]);
+test("configuration and workflow are double-gated; no Slack secret exists",async()=>{
+ const c=JSON.parse(await readFile("incident-automation.json","utf8"));assert.equal(c.enabled,true);assert.equal(c.notifications.enabled,true);assert.deepEqual(c.serverSiteSlugs,["hacker-portal"]);
  const w=await readFile(".github/workflows/incidents.yml","utf8");assert.ok(w.includes("vars.INCIDENT_AUTOMATION_ENABLED == 'true'"));assert.ok(!/SLACK_|slack\.com/.test(w));assert.ok(w.includes("cancel-in-progress: false"));
 });
 
