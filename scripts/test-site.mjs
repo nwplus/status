@@ -395,6 +395,7 @@ try {
         const marks = card.locator(".availability-segment");
         assert.equal(await marks.count(), 3);
         const downVisible = await card.locator(".availability-segment.down").evaluate((el) => {
+          el.scrollIntoView({ block: "center" });
           const rect = el.getBoundingClientRect();
           return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === el;
         });
