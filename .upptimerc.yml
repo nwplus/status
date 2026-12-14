@@ -37,6 +37,14 @@
       "expectedStatusCodes": [
         200
       ]
+    },
+    {
+      "name": "nwPlus API",
+      "slug": "nwplus-api",
+      "url": "https://api.nwplus.io",
+      "expectedStatusCodes": [
+        200
+      ]
     }
   ],
   "monitoring": {
@@ -58,6 +66,13 @@
       {
         "slug": "nwplus-website",
         "job": "nwplus-website",
+        "probes": [
+          "Montreal"
+        ]
+      },
+      {
+        "slug": "nwplus-api",
+        "job": "nwplus-api",
         "probes": [
           "Montreal"
         ]
