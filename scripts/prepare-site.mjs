@@ -291,7 +291,7 @@ await writeFile(join(site, "src/components/AvailabilityHistory.svelte"), `<scrip
 </section>
 `);
 await replaceOnce("src/components/LiveStatus.svelte", '  import { createOctokit, handleError } from "../utils/createOctokit";', "");
-await replaceOnce("src/components/LiveStatus.svelte", '  let loading = true;', '  let loading = true;\n  let monitorFresh = false;\n  let monitorAvailable = false;\n  import { loadStatus } from "../utils/monitor-data.mjs";\n  import { compactTimestampLabel, dateOnlyTimestampLabel, relativeTimestampLabel, detailedTimestampLabel, STATUS_TIME_ZONE } from "../utils/status-time.mjs";');
+await replaceOnce("src/components/LiveStatus.svelte", '  let loading = true;', '  let loading = true;\n  let chartData = null;\n  let monitorFresh = false;\n  let monitorAvailable = false;\n  import ErrorHistory from "./ErrorHistory.svelte";\n  import { loadStatus } from "../utils/monitor-data.mjs";\n  import { compactTimestampLabel, dateOnlyTimestampLabel, relativeTimestampLabel, detailedTimestampLabel, STATUS_TIME_ZONE } from "../utils/status-time.mjs";');
 await replaceOnce("src/components/LiveStatus.svelte", `  const octokit = createOctokit();
   const owner = config.owner;
   const repo = config.repo;
@@ -399,6 +399,7 @@ await replaceOnce("src/components/LiveStatus.svelte", `  onMount(async () => {
         monitorAvailable = result.available;
         monitorFresh = result.fresh;
         availabilityHistory = result.chartData.availability;
+        chartData = result.chartData;
         historyNow = Date.now();
       } catch { monitorFresh = false; monitorAvailable = false; }
       loading = false;
@@ -418,7 +419,8 @@ await replaceOnce("src/components/LiveStatus.svelte", `    {/each}
   {:else}
     <p role="status">Monitoring data unavailable; current availability is unknown.</p>
   {/if}
-</section>`);
+</section>
+<ErrorHistory {chartData} />`);
 await replaceOnce("src/components/LiveStatus.svelte", "      </article>", `                {#if visibleHistory[site.slug] && visibleHistory[site.slug].length}
           <a class="availability-link" data-time-zone={STATUS_TIME_ZONE} data-window-start={new Date(windowStart).toISOString()} data-window-end={new Date(windowEnd).toISOString()} href={\`\${config.path}/history/\${site.slug}\`} aria-label={availabilityLabel(site, visibleHistory[site.slug])}>
             <span class="availability-bar" aria-hidden="true">
@@ -727,8 +729,6 @@ await writeFile(join(site, "src/components/Graph.svelte"), `<script>
 await replaceOnce("src/routes/history/[number].svelte", '  import Graph from "../../components/Graph.svelte";\n', '  import Graph from "../../components/Graph.svelte";\n  import AvailabilityHistory from "../../components/AvailabilityHistory.svelte";\n  let statsWindow = "Day";\n  let chartData = null;\n');
 await replaceOnce("src/routes/history/[number].svelte", "<Summary {slug} />\n", "<Summary {slug} bind:statsWindow bind:chartData />\n<AvailabilityHistory {slug} {statsWindow} {chartData} />\n");
 await replaceOnce("src/routes/history/[number].svelte", "<Graph {slug} />", "<Graph {slug} {statsWindow} {chartData} />");
-await replaceOnce("src/routes/history/[number].svelte", '  import Graph from "../../components/Graph.svelte";', '  import Graph from "../../components/Graph.svelte";\n  import ErrorHistory from "../../components/ErrorHistory.svelte";');
-await replaceOnce("src/routes/history/[number].svelte", "<Graph {slug} {statsWindow} {chartData} />", "<Graph {slug} {statsWindow} {chartData} />\n<ErrorHistory {slug} {chartData} />");
 // Background PNG generation is excluded; compact availability points are exported for the cards.
 const livePath = join(site, "src/components/LiveStatus.svelte");
 const liveSource = await readFile(livePath, "utf8");

@@ -3,7 +3,7 @@
   import {onMount} from "svelte";
   import {errorSeries, errorTime} from "../utils/error-history.mjs";
   import {compactTimestampLabel, detailedTimestampLabel, STATUS_TIME_ZONE} from "../utils/status-time.mjs";
-  export let slug;
+  export let slug = null;
   export let chartData = null;
   let period = "Day";
   let selected = null;
@@ -32,7 +32,7 @@
   });
   $: result = chartData?.errors;
   $: history = result?.history;
-  $: configured = history?.siteSlugs.includes(slug);
+  $: configured = slug ? Boolean(history?.siteSlugs.includes(slug)) : Boolean(history?.siteSlugs?.length);
   $: end = chartData && Date.now();
   $: start = (end || Date.now()) - (period === "Week" ? 7 : 1) * 86400000;
   $: samples = configured ? history.samples.filter((p) => errorTime(p.checkedAt) >= start && errorTime(p.checkedAt) <= end) : [];

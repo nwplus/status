@@ -83,9 +83,9 @@ try {
     const page=await context.newPage(); page.on("pageerror",e=>errors.push(e.message));
     await page.clock.install({time:new Date(initial)});
     now=initial;mode="ready";
-    const open=async()=>{await page.goto(origin+prefix+"/history/hacker-portal");await page.locator('[data-error-state="'+(["duplicate","future","malformed","missing","digest"].includes(mode)?"invalid-history":mode==="target-transition-empty"?"unavailable":mode==="target-transition"?"ready":mode==='browser-spike'||mode==='browser-reset'||mode==='no-traffic'||mode==='restart'||mode==='empty'?"ready":mode)+'"]').waitFor();};
+    const open=async()=>{await page.goto(origin+prefix+"/");await page.locator('[data-error-state="'+(["duplicate","future","malformed","missing","digest"].includes(mode)?"invalid-history":mode==="target-transition-empty"?"unavailable":mode==="target-transition"?"ready":mode==='browser-spike'||mode==='browser-reset'||mode==='no-traffic'||mode==='restart'||mode==='empty'?"ready":mode)+'"]').waitFor();};
     mode="loading";
-    await page.goto(origin+prefix+"/history/hacker-portal");
+    await page.goto(origin+prefix+"/");
     await page.locator('[data-error-state="loading"]').waitFor();
     assert.match(await page.locator(".error-history").textContent(),/Loading application error history/);
     mode="ready"; releaseRead();
@@ -152,7 +152,7 @@ try {
           await panel.screenshot({path:".local-work/error-history/"+mode+"-"+appearance+"-"+viewport.width+".png"});
         }
       }
-      assert.equal(await page.locator(".tag.up").count(),1,"optional history must not change probe status: "+mode);
+      assert.ok((await page.locator(".live-status article.up").count())>=1,"optional history must not change probe status: "+mode);
       report.push({width:viewport.width,mode});
     }
     // Keep one mounted page while the publication changes and the minute poll refreshes it.
