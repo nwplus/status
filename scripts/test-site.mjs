@@ -169,9 +169,9 @@ try {
   await page.getByText("Monitoring checks completed recently.").waitFor();
   await page.locator(".availability-bar").first().waitFor();
   assert.match(await page.locator("body").evaluate((element) => getComputedStyle(element).fontFamily), /sans-serif/);
-  assert.equal(await page.locator(".live-status article.up").count(), 2);
-  assert.equal(await page.locator(".history-link").count(), 2);
-  assert.equal(await page.locator(".availability-bar").count(), 2);
+  assert.equal(await page.locator(".live-status article.up").count(), config.sites.length);
+  assert.equal(await page.locator(".history-link").count(), config.sites.length);
+  assert.equal(await page.locator(".availability-bar").count(), config.sites.length);
   assert.equal(await page.locator(".availability-segment").count(), Object.values(statusHistory).flat().length);
   assert.match(await page.locator(".availability-link").first().getAttribute("aria-label"), /oldest to newest/);
   for (const [index, site] of config.sites.entries()) {
