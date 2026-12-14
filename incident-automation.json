@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "enabled": false,
-  "serverSiteSlugs": [],
+  "enabled": true,
+  "serverSiteSlugs": ["hacker-portal"],
   "thresholds": {
     "sustainMs": 600000,
     "maxGapMs": 450000,
@@ -11,7 +11,7 @@
     "recoveryObservations": 2
   },
   "notifications": {
-    "enabled": false,
+    "enabled": true,
     "owner": "grafana",
     "probeDelivery": "existing-synthetic-rules",
     "metric": "nwplus_status_server_incident_active"
