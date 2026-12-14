@@ -1,19 +1,15 @@
 {
-  "checkedAt": "2026-12-14T16:20:38.944Z",
-  "summarySha256": "1f56455336b76bb9339f7f5db7a6a892a9641bb9ded417c5813d3144b20348c5",
-  "responseHistorySha256": "6b24e74966949d2585e8814891b9e8c417bd0e3333825cc94f42be8c34464213",
-  "availabilityHistorySha256": "51f633daef7bbb19f874af014ddea279d8ce168ad1f599750c2d015e81da95a2",
+  "checkedAt": "2026-12-14T16:25:38.519Z",
+  "summarySha256": "928b4366d1b6b9516aca5947224a89ffadd3096d2d52e9510769187b9d7721a1",
+  "responseHistorySha256": "e88697ba543af09ae3567227b0ec621ad6d44eb090180968057d072efe9698fb",
+  "availabilityHistorySha256": "08938e3006b6960ffbff799da948f4065e231dbcfc9ea1671162ecb04c3233a3",
   "errorHistoryCollectionState": "written",
-  "errorHistorySha256": "a5edc246a18c5b359f22efc34cec97b12c2cb298a6cc056a27852545c4afe403",
+  "errorHistorySha256": "9e252da28f8b772d5bf65efe157e8d80d7eaac1ef632c182b7da43c4e22fae46",
   "publisher": "grafana-cloud-status-publisher/v1",
   "publisherVersion": 1,
-  "publisherWindowKey": 5990884,
+  "publisherWindowKey": 5990885,
   "availabilityHistory": {
     "hackathon-website": [
-      {
-        "status": "up",
-        "checkedAt": "2026-12-14T14:05:02.706Z"
-      },
       {
         "status": "up",
         "checkedAt": "2026-12-14T14:09:02.706Z"
@@ -121,13 +117,13 @@
       {
         "status": "up",
         "checkedAt": "2026-12-14T16:20:33.833Z"
+      },
+      {
+        "status": "up",
+        "checkedAt": "2026-12-14T16:24:33.833Z"
       }
     ],
     "hacker-portal": [
-      {
-        "status": "up",
-        "checkedAt": "2026-12-14T14:03:39.992Z"
-      },
       {
         "status": "up",
         "checkedAt": "2026-12-14T14:09:39.992Z"
@@ -235,6 +231,10 @@
       {
         "status": "up",
         "checkedAt": "2026-12-14T16:19:36.999Z"
+      },
+      {
+        "status": "up",
+        "checkedAt": "2026-12-14T16:25:36.999Z"
       }
     ]
   },
@@ -255,7 +255,7 @@
         "Montreal"
       ],
       "status": "up",
-      "checkedAt": "2026-12-14T16:20:33.833Z"
+      "checkedAt": "2026-12-14T16:24:33.833Z"
     },
     {
       "slug": "hacker-portal",
@@ -265,7 +265,7 @@
         "Montreal"
       ],
       "status": "up",
-      "checkedAt": "2026-12-14T16:19:36.999Z"
+      "checkedAt": "2026-12-14T16:25:36.999Z"
     }
   ],
   "httpProbes": [
@@ -273,24 +273,24 @@
       "slug": "hackathon-website",
       "status": "up",
       "code": 200,
-      "checkedAt": "2026-12-14T16:20:33.833Z"
+      "checkedAt": "2026-12-14T16:24:33.833Z"
     },
     {
       "slug": "hacker-portal",
       "status": "up",
       "code": 200,
-      "checkedAt": "2026-12-14T16:19:36.999Z"
+      "checkedAt": "2026-12-14T16:25:36.999Z"
     }
   ],
   "applicationImpact": {
     "configured": true,
     "status": "none",
     "reason": "no-trusted-spike",
-    "checkedAt": "2026-12-14T16:20:38.865Z",
+    "checkedAt": "2026-12-14T16:25:38.511Z",
     "siteSlugs": [
       "hacker-portal"
     ],
     "complete": true,
-    "lastObservedAt": "2026-12-14T16:20:35.084Z"
+    "lastObservedAt": "2026-12-14T16:25:37.785Z"
   }
 }
