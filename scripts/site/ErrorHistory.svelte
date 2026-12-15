@@ -55,7 +55,7 @@
     }}}});
   const dataset = (label, field, color, rows = points) => ({label, data: rows.map((p) => ({x: p.x, y: p[field]})), borderColor: color, backgroundColor: color, pointBackgroundColor: color, pointBorderColor: color, borderWidth: 1.5, pointRadius: 2, pointHoverRadius: 5, fill: false, tension: 0, spanGaps: false});
 </script>
-<section class="error-history" bind:this={panel} bind:clientWidth={width} data-error-state={state} data-time-zone={STATUS_TIME_ZONE} data-error-samples={samples.length} data-error-gaps={points.filter((p) => !p.sample).length} data-browser-gaps={browserPoints.filter((p) => !p.sample).length} data-window-start={new Date(start).toISOString()} data-window-end={new Date(end || Date.now()).toISOString()}>
+<section id="application-errors" class="error-history" bind:this={panel} bind:clientWidth={width} data-error-state={state} data-time-zone={STATUS_TIME_ZONE} data-error-samples={samples.length} data-error-gaps={points.filter((p) => !p.sample).length} data-browser-gaps={browserPoints.filter((p) => !p.sample).length} data-window-start={new Date(start).toISOString()} data-window-end={new Date(end || Date.now()).toISOString()}>
   <header><h2>Application errors</h2><label>History period <select bind:value={period} aria-label="Error history period"><option value="Day">24 hours</option><option value="Week">7 days</option></select></label></header>
   <p class="definition">Server rates cover rolling 15-minute windows, not five-minute totals. Browser counts cover a resettable interval of up to one hour, not a rolling hour. They never determine service status.</p>
   {#if messages[state]}<p role="status" class="notice">{messages[state]}</p>{/if}
