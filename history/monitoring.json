@@ -1,19 +1,15 @@
 {
-  "checkedAt": "2026-12-16T21:35:39.275Z",
-  "summarySha256": "e8319df5df34e156840d7106dfa79aba7662e43cd7b447bfecf8379246ea858e",
-  "responseHistorySha256": "d6d8f9e0ed621281b789ee76029ba0ef6b2257f23c92bbd416f64236fa65d160",
-  "availabilityHistorySha256": "fef35c10d594710250ed541d406f3979313a87088b8601cb6d566a33d6f00610",
+  "checkedAt": "2026-12-16T21:45:38.938Z",
+  "summarySha256": "233c5f5b93510d18e70ef3b660415beedad0b67927d5a0da48460c529d841350",
+  "responseHistorySha256": "b524f94ecb2e7410eb6660a05b49244261c7711bdaf4ae6593b3158fca4388a0",
+  "availabilityHistorySha256": "6bf9878058e7afd7772798d0a758bcbe18bd1b6aa02999072b3fa38852fa14c9",
   "errorHistoryCollectionState": "written",
-  "errorHistorySha256": "fbb3f972a35888e44393f736b0cb5961af5aa99b5207dd8e779456fdfd7f6ace",
+  "errorHistorySha256": "f723da01595b4c0f80776f5b25cc6193d09156accd1209afdb62db292d2ec440",
   "publisher": "grafana-cloud-status-publisher/v1",
   "publisherVersion": 1,
-  "publisherWindowKey": 5991523,
+  "publisherWindowKey": 5991525,
   "availabilityHistory": {
     "hackathon-website": [
-      {
-        "status": "up",
-        "checkedAt": "2026-12-16T19:19:45.543Z"
-      },
       {
         "status": "up",
         "checkedAt": "2026-12-16T19:23:45.543Z"
@@ -121,13 +117,13 @@
       {
         "status": "up",
         "checkedAt": "2026-12-16T21:33:45.543Z"
+      },
+      {
+        "status": "up",
+        "checkedAt": "2026-12-16T21:43:45.543Z"
       }
     ],
     "hacker-portal": [
-      {
-        "status": "up",
-        "checkedAt": "2026-12-16T19:19:21.529Z"
-      },
       {
         "status": "up",
         "checkedAt": "2026-12-16T19:25:21.529Z"
@@ -235,13 +231,13 @@
       {
         "status": "up",
         "checkedAt": "2026-12-16T21:35:21.529Z"
+      },
+      {
+        "status": "up",
+        "checkedAt": "2026-12-16T21:45:21.529Z"
       }
     ],
     "nwplus-api": [
-      {
-        "status": "up",
-        "checkedAt": "2026-12-16T19:18:55.954Z"
-      },
       {
         "status": "up",
         "checkedAt": "2026-12-16T19:24:55.954Z"
@@ -349,13 +345,13 @@
       {
         "status": "up",
         "checkedAt": "2026-12-16T21:34:55.954Z"
+      },
+      {
+        "status": "up",
+        "checkedAt": "2026-12-16T21:44:55.954Z"
       }
     ],
     "nwplus-website": [
-      {
-        "status": "up",
-        "checkedAt": "2026-12-16T19:19:39.175Z"
-      },
       {
         "status": "up",
         "checkedAt": "2026-12-16T19:23:39.175Z"
@@ -463,6 +459,10 @@
       {
         "status": "up",
         "checkedAt": "2026-12-16T21:33:39.175Z"
+      },
+      {
+        "status": "up",
+        "checkedAt": "2026-12-16T21:43:39.175Z"
       }
     ]
   },
@@ -489,7 +489,7 @@
         "Montreal"
       ],
       "status": "up",
-      "checkedAt": "2026-12-16T21:33:45.543Z"
+      "checkedAt": "2026-12-16T21:43:45.543Z"
     },
     {
       "slug": "hacker-portal",
@@ -499,7 +499,7 @@
         "Montreal"
       ],
       "status": "up",
-      "checkedAt": "2026-12-16T21:35:21.529Z"
+      "checkedAt": "2026-12-16T21:45:21.529Z"
     },
     {
       "slug": "nwplus-website",
@@ -509,7 +509,7 @@
         "Montreal"
       ],
       "status": "up",
-      "checkedAt": "2026-12-16T21:33:39.175Z"
+      "checkedAt": "2026-12-16T21:43:39.175Z"
     },
     {
       "slug": "nwplus-api",
@@ -519,7 +519,7 @@
         "Montreal"
       ],
       "status": "up",
-      "checkedAt": "2026-12-16T21:34:55.954Z"
+      "checkedAt": "2026-12-16T21:44:55.954Z"
     }
   ],
   "httpProbes": [
@@ -527,36 +527,36 @@
       "slug": "hackathon-website",
       "status": "up",
       "code": 200,
-      "checkedAt": "2026-12-16T21:33:45.543Z"
+      "checkedAt": "2026-12-16T21:43:45.543Z"
     },
     {
       "slug": "hacker-portal",
       "status": "up",
       "code": 200,
-      "checkedAt": "2026-12-16T21:35:21.529Z"
+      "checkedAt": "2026-12-16T21:45:21.529Z"
     },
     {
       "slug": "nwplus-website",
       "status": "up",
       "code": 200,
-      "checkedAt": "2026-12-16T21:33:39.175Z"
+      "checkedAt": "2026-12-16T21:43:39.175Z"
     },
     {
       "slug": "nwplus-api",
       "status": "up",
       "code": 200,
-      "checkedAt": "2026-12-16T21:34:55.954Z"
+      "checkedAt": "2026-12-16T21:44:55.954Z"
     }
   ],
   "applicationImpact": {
     "configured": true,
     "status": "none",
     "reason": "no-trusted-spike",
-    "checkedAt": "2026-12-16T21:35:39.196Z",
+    "checkedAt": "2026-12-16T21:45:38.890Z",
     "siteSlugs": [
       "hacker-portal"
     ],
     "complete": true,
-    "lastObservedAt": "2026-12-16T21:35:38.650Z"
+    "lastObservedAt": "2026-12-16T21:45:36.400Z"
   }
 }
