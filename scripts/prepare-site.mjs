@@ -611,7 +611,7 @@ await replaceOnce("src/components/Nav.svelte", `  .container {
     outline: 2px solid var(--nav-current-border-bottom-color);
     outline-offset: 2px;
   }`);
-await replaceOnce("src/routes/_layout.svelte", '  <link rel="stylesheet" href={`${config.path}/global.css`} />', '  <link rel="stylesheet" href={`${config.path}/global.css`} />\n  <link rel="stylesheet" href={`${config.path}/theme-toggle.css`} />');
+await replaceOnce("src/routes/_layout.svelte", '  <link rel="stylesheet" href={`${config.path}/global.css`} />', '  <script>(function(){var t="";try{t=localStorage.getItem("nwplus-theme")||"";}catch(e){}if(t!=="dark"&&t!=="light"){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.dataset.theme=t;})();</script>\n  <link rel="stylesheet" href={`${config.path}/global.css`} />\n  <link rel="stylesheet" href={`${config.path}/theme-toggle.css`} />');
 await replaceOnce("src/components/Summary.svelte", '  import { handleError } from "../utils/createOctokit";', '  import { loadStatus } from "../utils/monitor-data.mjs";');
 await replaceOnce("src/components/Summary.svelte", "  let summary = null;", "  let summary = null;\n  let monitorFresh = false;");
 await replaceOnce("src/components/Summary.svelte", `  onMount(async () => {
