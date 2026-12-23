@@ -547,16 +547,18 @@ await replaceOnce("src/components/Nav.svelte", `  export let segment;
       : "light";
   }
 
-  function setTheme(next) {
+  function setTheme(next, persist = true) {
     theme = next;
     if (typeof document !== "undefined") document.documentElement.dataset.theme = next;
-    try { localStorage.setItem(themeStorageKey, next); } catch {}
+    if (persist) {
+      try { localStorage.setItem(themeStorageKey, next); } catch {}
+    }
   }
 
   onMount(() => {
     let stored = "";
     try { stored = localStorage.getItem(themeStorageKey) || ""; } catch {}
-    setTheme(stored === "dark" || stored === "light" ? stored : systemTheme());
+    setTheme(stored === "dark" || stored === "light" ? stored : systemTheme(), false);
   });
 </script>`);
 await replaceOnce("src/components/Nav.svelte", "    <ul>\n", "    <div class=\"nav-actions\">\n      <ul>\n");

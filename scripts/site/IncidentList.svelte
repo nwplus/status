@@ -24,12 +24,12 @@
         const reqs = latest?.server?.requestCount || 0;
         const err5xx = latest?.server?.error5xxCount || 0;
         const rate = reqs > 0 ? err5xx / reqs : 0;
-        errorSpike = reqs >= 20 && rate >= 0.05
+        errorSpike = latest?.window?.complete && reqs >= 20 && rate >= 0.05
           ? { rate: (rate * 100).toFixed(2), err5xx, reqs, checkedAt: latest.checkedAt }
           : null;
       } catch {
-        downSites = [];
-        errorSpike = null;
+        // Keep the last known live alerts on transient refresh failure so an active
+        // outage never flashes "No open incidents."
       }
     }
     refreshStatus();
@@ -37,7 +37,9 @@
     return () => { stopIncidents(); clearInterval(timer); };
   });
   $: incidents = (view.issues || []).filter((i) => (i.state === "closed") === closed && i.labels.includes(maintenance ? "maintenance" : "status") && (!slug || i.labels.includes(slug)));
-  $: hasLiveAlerts = !closed && !maintenance && !slug && (downSites.length > 0 || Boolean(errorSpike));
+  $: incidentSlugs = new Set(incidents.flatMap((i) => i.labels || []));
+  $: visibleDownSites = downSites.filter((s) => !incidentSlugs.has(s.slug));
+  $: hasLiveAlerts = !closed && !maintenance && !slug && (visibleDownSites.length > 0 || Boolean(errorSpike));
 </script>
 <section aria-label={maintenance ? (closed ? "Past scheduled maintenance" : "Scheduled maintenance") : closed ? "Past incidents" : "Active incidents"} data-incidents-state={view.state}>
   {#if view.state === "loading"}
@@ -50,7 +52,7 @@
     {/if}
     {#if incidents.length || hasLiveAlerts}
       <h2>{maintenance ? (closed ? "Past scheduled maintenance" : "Scheduled maintenance") : closed ? "Past incidents" : "Active incidents"}</h2>
-      {#each downSites as site (site.slug)}
+      {#each visibleDownSites as site (site.slug)}
         <article data-live-alert="down-system" data-site-slug={site.slug} class={site.status === "down" ? "down down-active link" : "degraded link"}>
           <div class="f">
             <div>
