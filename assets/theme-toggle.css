@@ -17,9 +17,9 @@
   --graph-down-color: #eb3b5a;
   --graph-unknown-color: #71717a;
   --tag-color: #ffffff;
-  --tag-up-background-color: #20bf6b;
-  --tag-down-background-color: #eb3b5a;
-  --tag-degraded-background-color: #f7b731;
+  --tag-up-background-color: #166534;
+  --tag-down-background-color: #9f1239;
+  --tag-degraded-background-color: #854d0e;
   --availability-up-color: #15803d;
   --availability-down-color: #b4233e;
   --availability-degraded-color: #8a5a00;
@@ -54,10 +54,10 @@
     --graph-degraded-color: #f7b731;
     --graph-down-color: #eb3b5a;
     --graph-unknown-color: #a1a1aa;
-    --tag-color: #000000;
-    --tag-up-background-color: #20bf6b;
-    --tag-down-background-color: #eb3b5a;
-    --tag-degraded-background-color: #f7b731;
+    --tag-color: #ffffff;
+    --tag-up-background-color: #166534;
+    --tag-down-background-color: #9f1239;
+    --tag-degraded-background-color: #854d0e;
     --availability-up-color: #2bd576;
     --availability-down-color: #ff5b74;
     --availability-degraded-color: #f7c948;
@@ -94,9 +94,9 @@
     --graph-down-color: #eb3b5a;
     --graph-unknown-color: #71717a;
     --tag-color: #ffffff;
-    --tag-up-background-color: #20bf6b;
-    --tag-down-background-color: #eb3b5a;
-    --tag-degraded-background-color: #f7b731;
+    --tag-up-background-color: #166534;
+    --tag-down-background-color: #9f1239;
+    --tag-degraded-background-color: #854d0e;
     --availability-up-color: #15803d;
     --availability-down-color: #b4233e;
     --availability-degraded-color: #8a5a00;
@@ -131,10 +131,10 @@
   --graph-degraded-color: #f7b731;
   --graph-down-color: #eb3b5a;
   --graph-unknown-color: #a1a1aa;
-  --tag-color: #000000;
-  --tag-up-background-color: #20bf6b;
-  --tag-down-background-color: #eb3b5a;
-  --tag-degraded-background-color: #f7b731;
+  --tag-color: #ffffff;
+  --tag-up-background-color: #166534;
+  --tag-down-background-color: #9f1239;
+  --tag-degraded-background-color: #854d0e;
   --availability-up-color: #2bd576;
   --availability-down-color: #ff5b74;
   --availability-degraded-color: #f7c948;
@@ -158,6 +158,48 @@ h1 {
 .availability-bar {
   overflow: hidden;
   border-radius: 2px;
+}
+
+.status-badge,
+.tag {
+  border-radius: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 400;
+  text-transform: lowercase;
+  padding: 0.12rem 0.45rem;
+  color: #ffffff;
+  background: #52525b;
+}
+
+.status-badge {
+  margin-left: 0.5rem;
+}
+
+.tag.up,
+.up .status-badge {
+  background: #166534;
+}
+
+.tag.down,
+.down .status-badge {
+  background: #9f1239;
+}
+
+.tag.degraded,
+.degraded .status-badge {
+  background: #854d0e;
+}
+
+.tag.unknown {
+  background: #52525b;
+}
+
+.live-status article {
+  border-radius: 0.2rem;
+}
+
+.availability-link {
+  margin: 0.6rem 0 0.15rem;
 }
 
 .theme-toggle {
